@@ -340,21 +340,28 @@ After linking, a **Honeypot Persona** card appears. Pick a baseline character fr
 
 ## Step 1 — Train ML Models
 
+For the full application, start at the repository root and train `scam_detector.joblib`.
+
 ```bash
 cd ml_model
 
 python3 train.py --eval --cv 5
 
 cd ..
-
-python3 ml_model/train_language_detector.py
-
 ```
 
-This generates:
+### Language detector and smoke test
 
-- `scam_detector.joblib`
-- `language_detector.joblib`
+The language detector trains independently using the included `ml_model/datasets/language_detection.csv`. If you only need this check, install the three Python dependencies below in a virtual environment. Skip the install command if you already installed `requirements.txt`.
+
+```bash
+# From the repository root
+python -m pip install "pandas>=2.0.0" "scikit-learn>=1.3.0" "joblib>=1.3.0"
+python ml_model/train_language_detector.py
+python test_language.py
+```
+
+Both models are generated locally under `ml_model/models/` and ignored by Git. Train `language_detector.joblib` after cloning and use the same Python environment for inference. The smoke test prints the predicted language and script tag for each example.
 
 ## Step 2 — Ensure Ollama Is Running
 

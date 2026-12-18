@@ -13,6 +13,27 @@ npm run dev
 Vite runs on `http://localhost:5173` and proxies `/api/*` to `http://localhost:8000`
 (your FastAPI backend) — see `vite.config.js` if your backend lives elsewhere.
 
+## Production build
+
+After `npm install`, run `npm run build` in `layer7-dashboard/`.
+
+If Windows Application Control reports that it blocked Rollup's `.node` file,
+the device policy controls whether that binary can load. Vite loads Rollup
+before reading `vite.config.js`. If your organization permits Rollup's official
+[`@rollup/wasm-node`](https://www.npmjs.com/package/@rollup/wasm-node) build,
+you can select it locally with an npm alias from `layer7-dashboard/`.
+
+```bash
+npm install --no-save "rollup@npm:@rollup/wasm-node@4"
+npm ls rollup
+npm run build
+```
+
+Check that Vite resolves `rollup@npm:@rollup/wasm-node` in the dependency tree.
+The alias lasts only for this install. Tailwind CSS and Lightning CSS still use
+native modules. If policy blocks the build, use an approved build environment
+or ask your administrator to review the blocked dependency.
+
 ## Structure
 
 ```

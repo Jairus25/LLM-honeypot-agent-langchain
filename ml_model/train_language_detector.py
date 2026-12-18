@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pandas as pd
 import joblib
 
@@ -7,7 +9,12 @@ from sklearn.svm import LinearSVC
 from sklearn.model_selection import train_test_split
 from sklearn.metrics import classification_report, accuracy_score
 
-df = pd.read_csv("ml_model/datasets/language_detection.csv")
+ML_DIR = Path(__file__).resolve().parent
+DATASET_PATH = ML_DIR / "datasets" / "language_detection.csv"
+MODEL_PATH = ML_DIR / "models" / "language_detector.joblib"
+RANDOM_STATE = 42
+
+df = pd.read_csv(DATASET_PATH)
 df = df.drop_duplicates()
 df = df.dropna()
 
@@ -16,7 +23,7 @@ X_train, X_test, y_train, y_test = train_test_split(
     df["label"],
     test_size=0.2,
     stratify=df["label"],
-    random_state=42
+    random_state=RANDOM_STATE
 )
 
 pipeline = Pipeline([
@@ -30,7 +37,7 @@ pipeline = Pipeline([
     ),
     (
         "classifier",
-        LinearSVC()
+        LinearSVC(random_state=RANDOM_STATE)
     )
 ])
 
@@ -43,9 +50,7 @@ print("Accuracy:", accuracy_score(y_test, predictions))
 print("="*60)
 print(classification_report(y_test, predictions))
 
-joblib.dump(
-    pipeline,
-    "ml_model/models/language_detector.joblib"
-)
+MODEL_PATH.parent.mkdir(parents=True, exist_ok=True)
+joblib.dump(pipeline, MODEL_PATH)
 
-print("Model saved.")
+print(f"Model saved to {MODEL_PATH}")
