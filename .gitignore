@@ -15,6 +15,22 @@ build/
 env/
 venv/
 
+# ── Frontend Node Files / Subfolders ──────────────────────────
+# 🟢 FIXED: Global globs correctly tracking nested dependencies
+**/node_modules/
+**/package-lock.json
+
+# ── Persistent Storage / SQLite Databases ─────────────────────
+# Prevents local honeypot transaction logs from bloating the repo
+*.db
+*.db-journal
+*.db-wal
+
+# ── MTProto Nodes / Telethon Sessions ─────────────────────────
+# Hardens credentials; never commit live account login tokens
+*.session
+*.session-journal
+
 # ── Trained model artefact (large binary — regenerate with train.py) ─
 ml_model/models/*.joblib
 ml_model/models/*.pkl

@@ -1,0 +1,67 @@
+services:
+  layer7-api:
+    build:
+      context: .
+      dockerfile: docker/layer7-api/Dockerfile
+    container_name: honeypot-layer7-api
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      SQLITE_DB_PATH: /data/honeypot_conversations.db
+      TELETHON_SESSION_DIR: /data/sessions
+      OLLAMA_BASE_URL: http://host.docker.internal:11434
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - honeypot-data:/data
+      - telethon-sessions:/data/sessions
+      - ml-models:/app/ml_model/models
+    ports:
+      - "8000:8000"
+    networks:
+      - honeypot-net
+
+  frontend:
+    build:
+      context: .
+      dockerfile: docker/frontend/Dockerfile
+    container_name: honeypot-frontend
+    restart: unless-stopped
+    ports:
+      - "8080:80"
+    depends_on:
+      - layer7-api
+    networks:
+      - honeypot-net
+
+  ingress-voip:
+    profiles:
+      - voip
+    build:
+      context: .
+      dockerfile: docker/ingress-voip/Dockerfile
+    container_name: honeypot-ingress-voip
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      OLLAMA_BASE_URL: http://host.docker.internal:11434
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "8001:8001"
+    depends_on:
+      layer7-api:
+        condition: service_started
+    networks:
+      - honeypot-net
+
+networks:
+  honeypot-net:
+    driver: bridge
+
+volumes:
+  honeypot-data:
+  telethon-sessions:
+  ml-models:

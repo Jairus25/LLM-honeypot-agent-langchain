@@ -4,7 +4,7 @@ predict.py
 Unified inference interface for the Honey-Pot scam detection system.
 
 Combines:
-  1. ScamDetector  — is this message a scam?
+  1. ScamDetector     — is this message a scam?
   2. SentimentAnalyzer — what manipulation strategy is being used?
 
 Usage (CLI)
@@ -12,18 +12,6 @@ Usage (CLI)
   python predict.py "Congratulations! You've won $1,000,000!"
   python predict.py --file messages.txt
   python predict.py --interactive
-
-Output example
---------------
-  ╔══════════════════════════════════════════════╗
-  ║  SCAM DETECTION REPORT                       ║
-  ╠══════════════════════════════════════════════╣
-  ║  Verdict      : ⚠  SCAM  (HIGH RISK)         ║
-  ║  Confidence   : 0.9412                       ║
-  ║  Sentiment    : GREEDY                       ║
-  ║  Description  : Financial lure / prize bait  ║
-  ║  Top tokens   : congratulations, win, prize  ║
-  ╚══════════════════════════════════════════════╝
 """
 
 from __future__ import annotations
@@ -32,32 +20,44 @@ import argparse
 import os
 import sys
 
-sys.path.insert(0, os.path.dirname(__file__))
+# Ensure both package-level and direct folder execution work reliably
+CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
+PARENT_DIR = os.path.abspath(os.path.join(CURRENT_DIR, ".."))
+for path in (PARENT_DIR, CURRENT_DIR):
+    if path not in sys.path:
+        sys.path.insert(0, path)
 
-from models.scam_detector import ScamDetector
-from nlp.sentiment_analyzer import SentimentAnalyzer
+try:
+    from ml_model.nlp.sentiment_analyzer import SentimentAnalyzer
+except ModuleNotFoundError:
+    from nlp.sentiment_analyzer import SentimentAnalyzer
 
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Load models
 # ─────────────────────────────────────────────────────────────────────────────
 
-def _load_detector() -> ScamDetector:
-    model_path = os.path.join(os.path.dirname(__file__), "models", "scam_detector.joblib")
+def _load_detector():
+    """Lazy-load ScamDetector to avoid circular imports during package init."""
+    try:
+        from ml_model.models.scam_detector import ScamDetector
+    except ModuleNotFoundError:
+        from models.scam_detector import ScamDetector
+
+    model_path = os.path.join(CURRENT_DIR, "models", "scam_detector.joblib")
     if not os.path.exists(model_path):
         raise FileNotFoundError(
-            "Trained model not found!\n"
-            "Run: python train.py --eval\n"
-            "to train and save the model first."
+            f"Trained model not found at: {model_path}\n"
+            "Run: python train.py --eval to train and save the model first."
         )
     return ScamDetector.load(model_path)
 
 
-_detector  = None
-_analyzer  = SentimentAnalyzer()
+_detector = None
+_analyzer = SentimentAnalyzer()
 
 
-def _get_detector() -> ScamDetector:
+def _get_detector():
     global _detector
     if _detector is None:
         _detector = _load_detector()
@@ -75,49 +75,29 @@ VERDICT_ICONS = {"Scam": "⚠️  SCAM", "Legitimate": "✅  LEGITIMATE"}
 def analyze_message(text: str) -> dict:
     """
     Run full scam + sentiment analysis on a message.
-
-    Returns
-    -------
-    A merged dict of detection and sentiment results:
-    {
-      "text":                 str,
-      "label":                "Scam" | "Legitimate",
-      "is_scam":              bool,
-      "confidence":           float,
-      "risk_level":           "HIGH" | "MEDIUM" | "LOW",
-      "tfidf_top_tokens":     list[str],
-      "sentiment_label":      str,
-      "sentiment_description":str,
-      "sentiment_scores":     dict,
-      "textblob_polarity":    float,
-      "textblob_subjectivity":float,
-      "urgent_keywords":      list[str],
-      "greed_keywords":       list[str],
-      "trust_keywords":       list[str],
-    }
     """
-    detector  = _get_detector()
+    detector = _get_detector()
     det_result = detector.predict(text)
     sent_result = _analyzer.analyze(text)
 
     return {
         "text":                  text,
         # Detection
-        "label":                 det_result["label"],
-        "is_scam":               det_result["is_scam"],
-        "confidence":            det_result["confidence"],
-        "risk_level":            det_result["risk_level"],
-        "tfidf_top_tokens":      det_result["tfidf_top_tokens"],
+        "label":                 det_result.get("label", "Legitimate"),
+        "is_scam":               det_result.get("is_scam", False),
+        "confidence":            det_result.get("confidence", 0.0),
+        "risk_level":            det_result.get("risk_level", "LOW"),
+        "tfidf_top_tokens":      det_result.get("tfidf_top_tokens", []),
         # Sentiment
-        "sentiment_label":       sent_result["label"],
-        "sentiment_description": sent_result["description"],
-        "sentiment_scores":      sent_result["scores"],
-        "is_scam_sentiment":     sent_result["is_scam_sentiment"],
-        "textblob_polarity":     sent_result["textblob_polarity"],
-        "textblob_subjectivity": sent_result["textblob_subjectivity"],
-        "urgent_keywords":       sent_result["urgent_keywords"],
-        "greed_keywords":        sent_result["greed_keywords"],
-        "trust_keywords":        sent_result["trust_keywords"],
+        "sentiment_label":       sent_result.get("label", "neutral"),
+        "sentiment_description": sent_result.get("description", ""),
+        "sentiment_scores":      sent_result.get("scores", {}),
+        "is_scam_sentiment":     sent_result.get("is_scam_sentiment", False),
+        "textblob_polarity":     sent_result.get("textblob_polarity", 0.0),
+        "textblob_subjectivity": sent_result.get("textblob_subjectivity", 0.0),
+        "urgent_keywords":       sent_result.get("urgent_keywords", []),
+        "greed_keywords":        sent_result.get("greed_keywords", []),
+        "trust_keywords":        sent_result.get("trust_keywords", []),
     }
 
 
@@ -132,9 +112,9 @@ def pretty_print(result: dict) -> None:
     print(f"║{'  SCAM DETECTION & SENTIMENT REPORT':^{width}}║")
     print(f"╠{border}╣")
 
-    icon    = RISK_ICONS.get(result["risk_level"], "")
+    icon = RISK_ICONS.get(result["risk_level"], "")
     verdict = VERDICT_ICONS.get(result["label"], result["label"])
-    risk    = result["risk_level"]
+    risk = result["risk_level"]
 
     def row(label: str, value: str) -> None:
         line = f"  {label:<20} {value}"
@@ -167,19 +147,28 @@ def main():
     parser = argparse.ArgumentParser(
         description="Analyse a message for scam and emotional manipulation"
     )
-    group = parser.add_mutually_exclusive_group(required=True)
-    group.add_argument("message",       nargs="?", help="Message text to analyse")
-    group.add_argument("--file",        type=str,  help="Path to text file with one message per line")
-    group.add_argument("--interactive", action="store_true", help="Interactive mode (type messages)")
+    parser.add_argument("message", nargs="?", help="Message text to analyse")
+    parser.add_argument("--file", type=str, help="Path to text file with one message per line")
+    parser.add_argument("--interactive", action="store_true", help="Interactive mode (type messages)")
     args = parser.parse_args()
+
+    # Validate that at least one mode is selected
+    if not args.message and not args.file and not args.interactive:
+        parser.print_help()
+        sys.exit(1)
 
     if args.message:
         result = analyze_message(args.message)
         pretty_print(result)
 
     elif args.file:
+        if not os.path.exists(args.file):
+            print(f"Error: File not found -> {args.file}", file=sys.stderr)
+            sys.exit(1)
+
         with open(args.file, encoding="utf-8") as f:
             lines = [l.strip() for l in f if l.strip()]
+
         for line in lines:
             result = analyze_message(line)
             pretty_print(result)

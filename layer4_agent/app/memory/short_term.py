@@ -1,13 +1,19 @@
 # layer4_agent/app/memory/short_term.py
 from datetime import datetime
-from layer4_agent.app.memory.sqlite_store import save_turn
+from layer4_agent.app.memory.sqlite_store import save_turn, get_conversation, upsert_conversation
+
 
 class ShortTermMemory:
-    def __init__(self, session_id: str, channel: str = "telegram"):
+    def __init__(self, session_id: str, channel: str = "telegram", phone_number: str = None):
         self.session_id = session_id
         self.channel = channel
+        self.phone_number = phone_number
         self.turns = []
         self.turn_counter = 0
+        existing = get_conversation(session_id)
+        self.turn_counter = max((t["turn_number"] for t in existing), default=0)
+
+        upsert_conversation(session_id=session_id, phone_number=phone_number, channel=channel)
 
     def add_turn(self, sender: str, message: str, p_scam: float = 0.0):
         self.turn_counter += 1
@@ -17,18 +23,18 @@ class ShortTermMemory:
             "message": message,
             "timestamp": datetime.now().isoformat(),
             "p_scam": p_scam,
-            "channel": self.channel
+            "channel": self.channel,
+            "phone_number": self.phone_number
         }
         self.turns.append(turn)
-
-        # Persist to SQLite immediately
         save_turn(
             session_id=self.session_id,
             turn_number=self.turn_counter,
             sender=sender,
             message=message,
             p_scam=p_scam,
-            channel=self.channel
+            channel=self.channel,
+            phone_number=self.phone_number
         )
         print(f"[ShortTermMemory]: Turn {self.turn_counter} saved — {sender}: {message[:40]}...")
 

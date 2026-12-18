@@ -1,9 +1,8 @@
 # layer4_agent/app/orchestrator/fsm.py
 from langgraph.graph import StateGraph, START, END
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from app.orchestrator.state import HoneypotGraphState
 from app.agent.react_agent import HoneypotAgent
-
 from app.orchestrator.persona_manager import get_persona_summary
 
 agent_core = HoneypotAgent()
@@ -18,17 +17,18 @@ def passive_observation_node(state: HoneypotGraphState):
 def active_honeypot_node(state: HoneypotGraphState):
     print("\n[GRAPH NODE]: Routing to 'Active Honeypot Engagement' State!")
 
-    last_human_message = [msg.content for msg in state["messages"] if isinstance(msg, HumanMessage)][-1]
-    persona_name = state.get("current_persona", "Margaret")
+    recent_messages = state["messages"][-4:]
     
+    last_human_message = [msg.content for msg in recent_messages if isinstance(msg, HumanMessage)][-1]
+    persona_name = state.get("current_persona", "Margaret")
     dynamic_instruction = get_persona_summary(persona_name)
 
-    print(f"🧠 [NODE DEBUG]: Injecting full behavioral context tracking block into ReAct cycle.")
+    print(f"🧠 [NODE DEBUG]: Injecting persona: {persona_name}. History pruned to last 4 turns.")
 
     agent_response_text = agent_core.run_query(
         initial_prompt=last_human_message,
-        system_instruction_override=dynamic_instruction,
-        max_turns=3
+        system_instruction_override=f"{dynamic_instruction}\n\nCRITICAL: YOU ARE {persona_name.upper()}. DO NOT ACT AS AN AI ASSISTANT. STALL THE SCAMMER.",
+        max_turns=3 
     )
 
     return {
@@ -51,6 +51,7 @@ def compile_orchestrator_graph():
     workflow = StateGraph(HoneypotGraphState)
     workflow.add_node("observation_state", passive_observation_node)
     workflow.add_node("honeypot_trap_state", active_honeypot_node)
+    
     workflow.add_conditional_edges(
         START,
         evaluate_scam_threshold_edge,

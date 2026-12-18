@@ -5,9 +5,9 @@ End-to-end training script.
 
 Usage
 -----
-  python train.py                     # train on built-in sample dataset
-  python train.py --csv path/to/data.csv   # train on custom CSV
-  python train.py --eval              # run with test-set evaluation
+  python train.py                         # train on built-in sample dataset
+  python train.py --csv path/to/data.csv  # train on custom CSV
+  python train.py --eval                 # run with test-set evaluation
 
 CSV format (custom data)
 ------------------------
@@ -27,31 +27,41 @@ import argparse
 import io
 import os
 import sys
-import textwrap
 
 # Force UTF-8 output on Windows to avoid cp1252 encoding errors
-if sys.stdout.encoding and sys.stdout.encoding.lower() != 'utf-8':
-    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', errors='replace')
+if sys.stdout.encoding and sys.stdout.encoding.lower() != "utf-8":
+    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
+
 from datetime import datetime
 
 import matplotlib
 matplotlib.use("Agg")  # headless backend
 import matplotlib.pyplot as plt
-import matplotlib.ticker as ticker
-import numpy as np
 import pandas as pd
 import seaborn as sns
 from sklearn.model_selection import train_test_split
 
-# ── Path setup so imports work from any cwd ───────────────────────────────────
-sys.path.insert(0, os.path.dirname(__file__))
+# ── Path setup so imports work whether run from root or ml_model/ ──────────────
+CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
+ROOT_DIR = os.path.abspath(os.path.join(CURRENT_DIR, ".."))
 
-from data.sample_dataset import build_dataset
-from models.scam_detector import ScamDetector
-from nlp.sentiment_analyzer import SentimentAnalyzer
+for p in (ROOT_DIR, CURRENT_DIR):
+    if p not in sys.path:
+        sys.path.insert(0, p)
 
-REPORTS_DIR = os.path.join(os.path.dirname(__file__), "reports")
+try:
+    from ml_model.data.sample_dataset import build_dataset
+    from ml_model.models.scam_detector import ScamDetector
+    from ml_model.nlp.sentiment_analyzer import SentimentAnalyzer
+except ModuleNotFoundError:
+    from data.sample_dataset import build_dataset
+    from models.scam_detector import ScamDetector
+    from nlp.sentiment_analyzer import SentimentAnalyzer
+
+REPORTS_DIR = os.path.join(CURRENT_DIR, "reports")
+MODELS_DIR = os.path.join(CURRENT_DIR, "models")
 os.makedirs(REPORTS_DIR, exist_ok=True)
+os.makedirs(MODELS_DIR, exist_ok=True)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -61,11 +71,19 @@ os.makedirs(REPORTS_DIR, exist_ok=True)
 def _plot_confusion_matrix(cm: list[list[int]], labels: list[str], path: str) -> None:
     fig, ax = plt.subplots(figsize=(6, 5))
     cmap = sns.color_palette("Blues", as_cmap=True)
-    sns.heatmap(cm, annot=True, fmt="d", cmap=cmap,
-                xticklabels=labels, yticklabels=labels,
-                linewidths=0.5, linecolor="white", ax=ax)
+    sns.heatmap(
+        cm,
+        annot=True,
+        fmt="d",
+        cmap=cmap,
+        xticklabels=labels,
+        yticklabels=labels,
+        linewidths=0.5,
+        linecolor="white",
+        ax=ax,
+    )
     ax.set_xlabel("Predicted", fontsize=12)
-    ax.set_ylabel("Actual",    fontsize=12)
+    ax.set_ylabel("Actual", fontsize=12)
     ax.set_title("Confusion Matrix", fontsize=14, fontweight="bold")
     plt.tight_layout()
     plt.savefig(path, dpi=150)
@@ -85,9 +103,13 @@ def _plot_label_distribution(df: pd.DataFrame, path: str) -> None:
     axes[0].tick_params(axis="x", rotation=0)
 
     sent_counts = df[df["label"] == 1]["sentiment_label"].value_counts()
-    sent_counts.plot(kind="bar", ax=axes[1],
-                     color=["#E91E63", "#FF9800", "#9C27B0", "#607D8B"],
-                     edgecolor="white", width=0.5)
+    sent_counts.plot(
+        kind="bar",
+        ax=axes[1],
+        color=["#E91E63", "#FF9800", "#9C27B0", "#607D8B"],
+        edgecolor="white",
+        width=0.5,
+    )
     axes[1].set_title("Scam Sentiment Types", fontweight="bold")
     axes[1].set_xlabel("")
     axes[1].set_ylabel("Count")
@@ -107,12 +129,20 @@ def main():
     parser = argparse.ArgumentParser(
         description="Train the scam detection + sentiment analysis model"
     )
-    parser.add_argument("--csv",  type=str, help="Path to custom CSV dataset")
+    parser.add_argument("--csv", type=str, help="Path to custom CSV dataset")
     parser.add_argument("--eval", action="store_true", help="Evaluate on held-out test set")
-    parser.add_argument("--cv",   type=int, default=0,
-                        help="Run k-fold cross-validation with k folds (0 = skip)")
-    parser.add_argument("--threshold", type=float, default=0.50,
-                        help="Decision threshold for scam probability (default 0.50)")
+    parser.add_argument(
+        "--cv",
+        type=int,
+        default=0,
+        help="Run k-fold cross-validation with k folds (0 = skip)",
+    )
+    parser.add_argument(
+        "--threshold",
+        type=float,
+        default=0.50,
+        help="Decision threshold for scam probability (default 0.50)",
+    )
     args = parser.parse_args()
 
     # ── Load data ─────────────────────────────────────────────────────────────
@@ -126,13 +156,17 @@ def main():
         print("[Train] Using built-in sample dataset …")
         df = build_dataset()
 
-    print(f"[Train] Dataset size: {len(df)} rows | Scam: {df['label'].sum()} | Legit: {(df['label'] == 0).sum()}")
+    print(
+        f"[Train] Dataset size: {len(df)} rows | "
+        f"Scam: {df['label'].sum()} | "
+        f"Legit: {(df['label'] == 0).sum()}"
+    )
 
     # ── Visualise distribution ────────────────────────────────────────────────
     dist_path = os.path.join(REPORTS_DIR, "dataset_distribution.png")
     _plot_label_distribution(df, dist_path)
 
-    texts  = df["text"].tolist()
+    texts = df["text"].tolist()
     labels = df["label"].tolist()
 
     # ── Train / test split ────────────────────────────────────────────────────
@@ -148,7 +182,9 @@ def main():
     cv_results: dict = {}
     if args.cv > 1:
         cv_results = detector.cross_validate(X_train, y_train, cv=args.cv)
-        print(f"[Train] CV F1-macro: {cv_results['mean_f1_macro']:.4f} ± {cv_results['std_f1_macro']:.4f}")
+        print(
+            f"[Train] CV F1-macro: {cv_results['mean_f1_macro']:.4f} ± {cv_results['std_f1_macro']:.4f}"
+        )
 
     # ── Evaluation ────────────────────────────────────────────────────────────
     eval_results: dict = {}
@@ -172,12 +208,13 @@ def main():
         print(f"  [{result['label'].upper():8s}] {txt[:70]!r}")
 
     # ── Save model ────────────────────────────────────────────────────────────
-    detector.save()
+    model_save_path = os.path.join(MODELS_DIR, "scam_detector.joblib")
+    detector.save(model_save_path)
 
     # ── Write text report ─────────────────────────────────────────────────────
     report_path = os.path.join(REPORTS_DIR, "training_report.txt")
     with open(report_path, "w", encoding="utf-8") as f:
-        f.write(f"Scam Detection Model — Training Report\n")
+        f.write("Scam Detection Model — Training Report\n")
         f.write(f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n")
         f.write("=" * 60 + "\n\n")
         f.write(f"Dataset size : {len(df)} rows\n")
@@ -196,14 +233,15 @@ def main():
             f.write("Test-set metrics\n")
             f.write(f"  ROC-AUC   : {eval_results['roc_auc']}\n")
             f.write(f"  F1 (macro): {eval_results['f1_macro']}\n\n")
-            import json
             f.write("Classification report:\n")
             cr = eval_results["classification_report"]
             for cls, vals in cr.items():
                 if isinstance(vals, dict):
-                    f.write(f"  {cls}: precision={vals['precision']:.4f} "
-                            f"recall={vals['recall']:.4f} "
-                            f"f1={vals['f1-score']:.4f}\n")
+                    f.write(
+                        f"  {cls}: precision={vals['precision']:.4f} "
+                        f"recall={vals['recall']:.4f} "
+                        f"f1={vals['f1-score']:.4f}\n"
+                    )
 
     print(f"[Train] Report saved -> {report_path}")
     print("[Train] Done. OK")

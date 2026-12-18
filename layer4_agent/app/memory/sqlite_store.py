@@ -4,16 +4,61 @@ import json
 import os
 from datetime import datetime
 
-DB_PATH = os.path.join(os.path.dirname(__file__), "honeypot_conversations.db")
+DB_PATH = os.getenv(
+    "SQLITE_DB_PATH",
+    os.path.join(os.path.dirname(__file__), "honeypot_conversations.db"),
+)
+
 
 def get_connection():
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
     return conn
 
+
+def _column_exists(cursor, table: str, column: str) -> bool:
+    cursor.execute(f"PRAGMA table_info({table})")
+    return any(row["name"] == column for row in cursor.fetchall())
+
+
 def initialize_db():
+    db_dir = os.path.dirname(DB_PATH)
+    if db_dir:
+        os.makedirs(db_dir, exist_ok=True)
     conn = get_connection()
     cursor = conn.cursor()
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS web_users (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        username TEXT NOT NULL UNIQUE,
+        password_hash TEXT NOT NULL,
+        role TEXT NOT NULL DEFAULT 'user',
+        created_at TEXT NOT NULL
+    )
+""")
+    cursor.execute("""
+      CREATE TABLE IF NOT EXISTS user_telegram_configs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL,
+        api_id INTEGER NOT NULL,
+        api_hash TEXT NOT NULL,
+        phone TEXT NOT NULL,
+        is_active INTEGER DEFAULT 0,
+        FOREIGN KEY(user_id) REFERENCES web_users(id)
+      )
+    """)
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS conversation (
+            session_id TEXT PRIMARY KEY,
+            phone_number TEXT,
+            channel TEXT DEFAULT 'telegram',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+    """)
+
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS conversation_turns (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -23,9 +68,15 @@ def initialize_db():
             message TEXT NOT NULL,
             timestamp TEXT NOT NULL,
             p_scam REAL DEFAULT 0.0,
-            channel TEXT DEFAULT 'telegram'
+            channel TEXT DEFAULT 'telegram',
+            phone_number TEXT
         )
     """)
+
+    if not _column_exists(cursor, "conversation_turns", "phone_number"):
+        cursor.execute("ALTER TABLE conversation_turns ADD COLUMN phone_number TEXT")
+        print("[SQLite]: Migrated conversation_turns -> added phone_number column.")
+
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS intelligence_reports (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -38,16 +89,42 @@ def initialize_db():
     conn.close()
     print("[SQLite]: Database initialized.")
 
-def save_turn(session_id: str, turn_number: int, sender: str, message: str, p_scam: float = 0.0, channel: str = "telegram"):
+
+def upsert_conversation(session_id: str, phone_number: str = None, channel: str = "telegram"):
+    conn = get_connection()
+    cursor = conn.cursor()
+    now = datetime.now().isoformat()
+    cursor.execute("SELECT phone_number FROM conversation WHERE session_id = ?", (session_id,))
+    row = cursor.fetchone()
+
+    if row is None:
+        cursor.execute("""
+            INSERT INTO conversation (session_id, phone_number, channel, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+        """, (session_id, phone_number, channel, now, now))
+    else:
+        new_phone = phone_number if phone_number else row["phone_number"]
+        cursor.execute("""
+            UPDATE conversation SET phone_number = ?, updated_at = ?
+            WHERE session_id = ?
+        """, (new_phone, now, session_id))
+
+    conn.commit()
+    conn.close()
+
+
+def save_turn(session_id: str, turn_number: int, sender: str, message: str,
+              p_scam: float = 0.0, channel: str = "telegram", phone_number: str = None):
     conn = get_connection()
     cursor = conn.cursor()
     cursor.execute("""
         INSERT INTO conversation_turns 
-        (session_id, turn_number, sender, message, timestamp, p_scam, channel)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-    """, (session_id, turn_number, sender, message, datetime.now().isoformat(), p_scam, channel))
+        (session_id, turn_number, sender, message, timestamp, p_scam, channel, phone_number)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    """, (session_id, turn_number, sender, message, datetime.now().isoformat(), p_scam, channel, phone_number))
     conn.commit()
     conn.close()
+
 
 def get_conversation(session_id: str) -> list:
     conn = get_connection()
@@ -61,6 +138,7 @@ def get_conversation(session_id: str) -> list:
     conn.close()
     return rows
 
+
 def save_report(session_id: str, report: dict):
     conn = get_connection()
     cursor = conn.cursor()
@@ -71,6 +149,7 @@ def save_report(session_id: str, report: dict):
     conn.commit()
     conn.close()
 
+
 def get_report(session_id: str) -> dict:
     conn = get_connection()
     cursor = conn.cursor()
@@ -78,5 +157,6 @@ def get_report(session_id: str) -> dict:
     row = cursor.fetchone()
     conn.close()
     return json.loads(row["report_json"]) if row else None
+
 
 initialize_db()

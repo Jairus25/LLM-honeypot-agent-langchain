@@ -1,0 +1,436 @@
+import React, { useEffect, useState, useCallback } from "react";
+import { Radio, Trash2, PhoneCall, ShieldAlert, Link2, CheckCircle2, Unlink } from "lucide-react";
+import GlassCard from "../components/GlassCard.jsx";
+import StatusPill from "../components/StatusPill.jsx";
+import { useAuth } from "../context/AuthContext.jsx";
+import { interceptionApi, historyApi, engineApi } from "../lib/api";
+
+function ScamMeter({ value = 0 }) {
+  const pct = Math.round((value || 0) * 100);
+  const tone = pct >= 70 ? "bg-danger" : pct >= 35 ? "bg-warning" : "bg-neon";
+  return (
+    <div className="h-1.5 w-24 overflow-hidden rounded-full bg-black/40">
+      <div className={`h-full ${tone}`} style={{ width: `${pct}%` }} />
+    </div>
+  );
+}
+
+export default function ConsumerDashboard() {
+  const { user } = useAuth();
+  const [stage, setStage] = useState("idle"); // idle | linking | awaiting_code | linked
+  const [form, setForm] = useState({ api_id: "", api_hash: "", phone: "" });
+  const [code, setCode] = useState("");
+  const [linkError, setLinkError] = useState(null);
+  const [linkBusy, setLinkBusy] = useState(false);
+  const [unlinkBusy, setUnlinkBusy] = useState(false);
+
+  const [logs, setLogs] = useState([]);
+  const [logsError, setLogsError] = useState(null);
+  const [logsLoading, setLogsLoading] = useState(true);
+
+  const [wipeConfirm, setWipeConfirm] = useState(false);
+  const [wipeBusy, setWipeBusy] = useState(false);
+  const [wipeStatus, setWipeStatus] = useState(null);
+
+  const [personas, setPersonas] = useState([]);
+  const [selectedPersona, setSelectedPersona] = useState(null);
+  const [engineRunning, setEngineRunning] = useState(false);
+  const [engineBusy, setEngineBusy] = useState(false);
+  const [engineError, setEngineError] = useState(null);
+  const [engineStatusLoading, setEngineStatusLoading] = useState(false);
+
+  // Check if session is already linked on boot
+  useEffect(() => {
+    interceptionApi.sessionStatus()
+      .then(({ data }) => {
+        if (data?.linked) {
+          setStage("linked");
+          if (data.phone) setForm((f) => ({ ...f, phone: data.phone }));
+        }
+      })
+      .catch(() => {
+        // Fallback: remains idle if check fails
+      });
+  }, []);
+
+  const loadLogs = useCallback(async () => {
+    setLogsLoading(true);
+    setLogsError(null);
+    try {
+      const { data } = await historyApi.list(user.username);
+      setLogs(Array.isArray(data) ? data : data?.conversations || []);
+    } catch (err) {
+      setLogsError(
+        err?.response?.status === 404
+          ? "No history endpoint configured yet on the backend — nothing to show."
+          : "Could not load chat logs from Layer 4/5 store."
+      );
+    } finally {
+      setLogsLoading(false);
+    }
+  }, [user.username]);
+
+  useEffect(() => {
+    loadLogs();
+  }, [loadLogs]);
+
+  useEffect(() => {
+    if (stage !== "linked") return;
+
+    let cancelled = false;
+    setEngineStatusLoading(true);
+    Promise.all([engineApi.listPersonas(), engineApi.status()])
+      .then(([personasRes, statusRes]) => {
+        if (cancelled) return;
+        setPersonas(personasRes.data);
+        setEngineRunning(statusRes.data.running);
+        setSelectedPersona((prev) => prev || statusRes.data.persona || personasRes.data[0]?.id);
+      })
+      .catch(() => {
+        if (!cancelled) setEngineError("Could not reach Decision Gate — is the backend up?");
+      })
+      .finally(() => {
+        if (!cancelled) setEngineStatusLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [stage]);
+
+  async function handleSetupLink(e) {
+    e.preventDefault();
+    setLinkError(null);
+    setLinkBusy(true);
+    try {
+      await interceptionApi.setupLink(user.username, form.api_id, form.api_hash, form.phone);
+      setStage("awaiting_code");
+    } catch (err) {
+      setLinkError(err?.response?.data?.detail || "Telethon handshake failed. Verify api_id / api_hash.");
+    } finally {
+      setLinkBusy(false);
+    }
+  }
+
+  async function handleVerifyCode(e) {
+    e.preventDefault();
+    setLinkError(null);
+    setLinkBusy(true);
+    try {
+      await interceptionApi.verifyCode(user.username, code);
+      setStage("linked");
+    } catch (err) {
+      setLinkError(err?.response?.data?.detail || "Verification code rejected.");
+    } finally {
+      setLinkBusy(false);
+    }
+  }
+
+  async function handleUnlinkSession() {
+    if (!window.confirm("Disconnect Telegram? This deletes the active session file and resets monitoring.")) {
+      return;
+    }
+    setUnlinkBusy(true);
+    try {
+      await interceptionApi.unlinkSession();
+      setStage("idle");
+      setCode("");
+      setEngineRunning(false);
+    } catch (err) {
+      alert(err?.response?.data?.detail || "Failed to disconnect Telegram session.");
+    } finally {
+      setUnlinkBusy(false);
+    }
+  }
+
+  async function handleWipe() {
+    setWipeBusy(true);
+    setWipeStatus(null);
+    try {
+      await historyApi.clear(user.username);
+      setWipeStatus({ tone: "ok", message: "Historical data wiped." });
+      setLogs([]);
+    } catch (err) {
+      setWipeStatus({
+        tone: "error",
+        message: err?.response?.data?.detail || "Wipe request failed.",
+      });
+    } finally {
+      setWipeBusy(false);
+      setWipeConfirm(false);
+    }
+  }
+
+  async function handleBootEngine() {
+    if (!selectedPersona) return;
+    setEngineBusy(true);
+    setEngineError(null);
+    try {
+      const { data } = await engineApi.boot(selectedPersona);
+      setEngineRunning(data.status === "started" || data.status === "already_running");
+      if (data.persona) setSelectedPersona(data.persona);
+    } catch (err) {
+      setEngineError(err?.response?.data?.detail || "Engine boot failed. Check backend logs.");
+    } finally {
+      setEngineBusy(false);
+    }
+  }
+
+  const grouped = logs.reduce((acc, turn) => {
+    const key = turn.session_id || "unassigned";
+    (acc[key] ||= []).push(turn);
+    return acc;
+  }, {});
+
+  return (
+    <div className="mx-auto grid max-w-6xl gap-5 px-5 py-6 lg:grid-cols-[360px_1fr]">
+      <div className="space-y-5">
+        <GlassCard
+          eyebrow="Layer 1 :: Ingress"
+          title="Telegram Integration"
+          actions={
+            <StatusPill tone={stage === "linked" ? "active" : "idle"} pulse={stage === "linked"}>
+              {stage === "linked" ? "Daemon live" : "Not linked"}
+            </StatusPill>
+          }
+        >
+          {stage !== "linked" ? (
+            <form onSubmit={stage === "awaiting_code" ? handleVerifyCode : handleSetupLink} className="space-y-3">
+              <fieldset disabled={stage === "awaiting_code"} className="space-y-3 disabled:opacity-40">
+                <div>
+                  <label className="mb-1 block text-[11px] uppercase tracking-wider text-ink-dim">api_id</label>
+                  <input
+                    value={form.api_id}
+                    onChange={(e) => setForm((f) => ({ ...f, api_id: e.target.value }))}
+                    className="field-input w-full rounded-md px-3 py-2 text-sm"
+                    placeholder="from my.telegram.org"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] uppercase tracking-wider text-ink-dim">api_hash</label>
+                  <input
+                    value={form.api_hash}
+                    onChange={(e) => setForm((f) => ({ ...f, api_hash: e.target.value }))}
+                    className="field-input w-full rounded-md px-3 py-2 text-sm"
+                    placeholder="32-character hash"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] uppercase tracking-wider text-ink-dim">phone_number</label>
+                  <input
+                    value={form.phone}
+                    onChange={(e) => setForm((f) => ({ ...f, phone: e.target.value }))}
+                    className="field-input w-full rounded-md px-3 py-2 text-sm"
+                    placeholder="+91XXXXXXXXXX"
+                    required
+                  />
+                </div>
+              </fieldset>
+
+              {stage === "awaiting_code" && (
+                <div>
+                  <label className="mb-1 block text-[11px] uppercase tracking-wider text-ink-dim">
+                    Verification code
+                  </label>
+                  <input
+                    value={code}
+                    onChange={(e) => setCode(e.target.value)}
+                    className="field-input w-full rounded-md px-3 py-2 text-sm"
+                    placeholder="Sent to Telegram"
+                    required
+                  />
+                </div>
+              )}
+
+              {linkError && <p className="text-xs text-[#ffb3ba]">{linkError}</p>}
+
+              <button
+                type="submit"
+                disabled={linkBusy}
+                className="btn-primary flex w-full items-center justify-center gap-2 rounded-md px-4 py-2.5 text-xs uppercase tracking-wider"
+              >
+                {stage === "awaiting_code" ? <CheckCircle2 size={14} /> : <Link2 size={14} />}
+                {linkBusy
+                  ? "Processing…"
+                  : stage === "awaiting_code"
+                  ? "Verify & spawn daemon"
+                  : "Initiate handshake"}
+              </button>
+            </form>
+          ) : (
+            <div className="space-y-3">
+              <div className="flex items-center gap-3 rounded-md border border-neon-dim/30 bg-neon-soft/40 p-3 text-sm text-neon-bright">
+                <Radio size={16} className="animate-flicker" />
+                Background surveillance daemon is active for {form.phone || "your linked number"}.
+              </div>
+              <button
+                type="button"
+                onClick={handleUnlinkSession}
+                disabled={unlinkBusy}
+                className="btn-danger flex w-full items-center justify-center gap-2 rounded-md px-4 py-2 text-xs uppercase tracking-wider"
+              >
+                <Unlink size={14} />
+                {unlinkBusy ? "Clearing session…" : "Disconnect Telegram Session"}
+              </button>
+            </div>
+          )}
+        </GlassCard>
+
+        {stage === "linked" && (
+          <GlassCard
+            eyebrow="Decision Gate :: Layers 3-6"
+            title="Honeypot Persona"
+            actions={
+              <StatusPill tone={engineRunning ? "active" : "idle"} pulse={engineRunning}>
+                {engineRunning ? "Engine live" : "Engine idle"}
+              </StatusPill>
+            }
+          >
+            <p className="mb-3 text-xs text-ink-dim">
+              Pick the baseline character the agent falls back to before a detected
+              scam tactic dynamically reassigns a specialist persona.
+            </p>
+
+            {engineStatusLoading ? (
+              <p className="text-xs text-ink-dim">Reading persona roster…</p>
+            ) : (
+              <div className="mb-3 max-h-48 space-y-1.5 overflow-y-auto pr-1">
+                {personas.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    disabled={engineRunning}
+                    onClick={() => setSelectedPersona(p.id)}
+                    className={`w-full rounded-md border px-3 py-2 text-left text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                      selectedPersona === p.id
+                        ? "border-neon-dim bg-neon-soft text-neon-bright"
+                        : "border-neon-dim/15 text-ink-dim hover:border-neon-dim/40"
+                    }`}
+                  >
+                    <span className="block font-display tracking-wide">{p.id}</span>
+                    <span className="block text-[11px] text-ink-dim">
+                      {p.occupation} (Age {p.age})
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {engineError && <p className="mb-2 text-xs text-[#ffb3ba]">{engineError}</p>}
+
+            <button
+              type="button"
+              onClick={handleBootEngine}
+              disabled={engineBusy || engineRunning || !selectedPersona}
+              className="btn-primary flex w-full items-center justify-center gap-2 rounded-md px-4 py-2.5 text-xs uppercase tracking-wider"
+            >
+              <Radio size={14} />
+              {engineRunning
+                ? "Engine already deployed"
+                : engineBusy
+                ? "Deploying…"
+                : "Deploy honeypot engine"}
+            </button>
+          </GlassCard>
+        )}
+
+        <GlassCard eyebrow="Data Management" title="Wipe History">
+          <p className="mb-3 text-xs text-ink-dim">
+            Permanently deletes every intercepted conversation turn tied to your account from the
+            Layer 4/5 store. This cannot be undone.
+          </p>
+          {!wipeConfirm ? (
+            <button
+              onClick={() => setWipeConfirm(true)}
+              className="btn-danger flex w-full items-center justify-center gap-2 rounded-md px-4 py-2.5 text-xs uppercase tracking-wider"
+            >
+              <Trash2 size={14} />
+              Wipe my data
+            </button>
+          ) : (
+            <div className="space-y-2">
+              <p className="flex items-center gap-1.5 text-xs text-warning">
+                <ShieldAlert size={14} /> Confirm permanent deletion for "{user.username}"?
+              </p>
+              <div className="flex gap-2">
+                <button
+                  onClick={() => setWipeConfirm(false)}
+                  className="btn-ghost flex-1 rounded-md px-4 py-2 text-xs uppercase tracking-wider"
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={handleWipe}
+                  disabled={wipeBusy}
+                  className="btn-danger flex-1 rounded-md px-4 py-2 text-xs uppercase tracking-wider"
+                >
+                  {wipeBusy ? "Wiping…" : "Confirm wipe"}
+                </button>
+              </div>
+            </div>
+          )}
+          {wipeStatus && (
+            <p className={`mt-3 text-xs ${wipeStatus.tone === "ok" ? "text-neon-bright" : "text-[#ffb3ba]"}`}>
+              {wipeStatus.message}
+            </p>
+          )}
+        </GlassCard>
+      </div>
+
+      <GlassCard
+        eyebrow="Layer 4/5 :: Store"
+        title="Intercepted Chat Logs"
+        actions={<StatusPill tone="idle">{logs.length} turns</StatusPill>}
+      >
+        {logsLoading ? (
+          <p className="text-sm text-ink-dim">Reading conversation store…</p>
+        ) : logsError ? (
+          <p className="text-sm text-ink-dim">{logsError}</p>
+        ) : Object.keys(grouped).length === 0 ? (
+          <div className="flex flex-col items-center gap-2 py-10 text-center text-ink-dim">
+            <PhoneCall size={22} />
+            <p className="text-sm">No sessions intercepted yet.</p>
+            <p className="text-xs">Link your Telegram account to start collecting evidence.</p>
+          </div>
+        ) : (
+          <div className="max-h-[70vh] space-y-5 overflow-y-auto pr-1">
+            {Object.entries(grouped).map(([sessionId, turns]) => {
+              const phoneNumber = turns[0]?.phone_number;
+              return (
+                <div key={sessionId} className="rounded-md border border-neon-dim/15 p-3">
+                  <div className="mb-2 flex items-center justify-between">
+                    <p className="text-[11px] uppercase tracking-wider text-ink-dim">
+                      session :: {sessionId.slice(0, 12)}
+                    </p>
+                    <p className="text-[11px] uppercase tracking-wider text-neon-bright">
+                      {phoneNumber ? phoneNumber : "number unavailable"}
+                    </p>
+                  </div>
+                  <div className="space-y-2">
+                    {turns.map((t, idx) => (
+                      <div key={idx} className="flex items-start justify-between gap-3 text-sm">
+                        <div>
+                          <span
+                            className={`mr-2 text-[11px] uppercase tracking-wider ${
+                              t.sender?.toLowerCase() === "scammer" ? "text-[#ffb3ba]" : "text-neon-bright"
+                            }`}
+                          >
+                            {t.sender}
+                          </span>
+                          <span className="text-ink">{t.message}</span>
+                        </div>
+                        <ScamMeter value={t.scam_probability} />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </GlassCard>
+    </div>
+  );
+}
