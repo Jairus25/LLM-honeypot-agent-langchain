@@ -140,14 +140,11 @@ def get_conversation(session_id: str) -> list:
 
 
 def save_report(session_id: str, report: dict):
-    conn = get_connection()
-    cursor = conn.cursor()
-    cursor.execute("""
-        INSERT OR REPLACE INTO intelligence_reports (session_id, report_json, created_at)
-        VALUES (?, ?, ?)
-    """, (session_id, json.dumps(report), datetime.now().isoformat()))
-    conn.commit()
-    conn.close()
+    from report_archive import begin, transaction
+    with transaction() as db:
+        db.execute("""INSERT OR REPLACE INTO intelligence_reports (session_id, report_json, created_at)
+                    VALUES (?, ?, ?)""", (session_id, json.dumps(report), datetime.now().isoformat()))
+        return begin(db, report, "live")
 
 
 def get_report(session_id: str) -> dict:

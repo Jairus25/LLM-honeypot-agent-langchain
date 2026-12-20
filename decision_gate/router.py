@@ -36,7 +36,7 @@ with layer4_app_namespace():
         set_boot_persona,
     )
 from layer5_intelligence.extractor import run_extraction
-from layer6_threat_intelligence.analyzer import run_layer6
+from report_archive import analyze, initialize_archive
 from decision_gate.scoring import compute_force_graph_score
 
 if _original_app_module is not None:
@@ -103,16 +103,20 @@ async def evaluate_layer3_rules(raw_packet: dict) -> str:
 
     if force_graph_score >= 0.70 and turns >= 3:
         print(f"\n🕵️‍♂️ [LAYER 5] Extracting Cybersecurity Intelligence Profile...")
-        run_extraction(session_id=user_id, final_p_scam=p_scam_computed)
+        report = run_extraction(session_id=user_id, final_p_scam=p_scam_computed)
+        if not report:
+            return final_persona_reply
         print(f"🛡️ [LAYER 6] Correlating Threat Campaign Profiles...")
-        l6_threat_profile = run_layer6(session_id=user_id)
+        l6_threat_profile = analyze(report.pop("_version"), report)
+        if not l6_threat_profile:
+            return final_persona_reply
         print("👑 [SUCCESS] Threat Profile Completed:")
-        print(json.dumps(l6_threat_profile, indent=2))
+        print("Threat score", l6_threat_profile["threat_score"], l6_threat_profile["severity"])
         print("="*80)
 
     return final_persona_reply
 
-def run_honeypot_system(interactive: bool = True, api_id: int = None, api_hash: str = None, session_name: str = "honeypot_user"):
+def run_honeypot_system(interactive: bool = True, api_id: int = None, api_hash: str = None, session_name: str = "honeypot_user", owner_id=None):
     """
     interactive=True  -> legacy CLI boot (`python router.py`), terminal prompt,
                           reads TELEGRAM_API_ID/HASH from .env.
@@ -139,7 +143,15 @@ def run_honeypot_system(interactive: bool = True, api_id: int = None, api_hash: 
         )
 
     print("🚀 Connecting Ingress Handlers to user client account streams...")
-    start_telegram_ingress_node(int(api_id), api_hash, evaluate_layer3_rules, session_name=session_name)
+    if owner_id is None:
+        initialize_archive()
+
+    async def route(packet):
+        if owner_id is not None:
+            packet = {**packet, "user_id": f"tg:{owner_id}:{packet['user_id']}"}
+        return await evaluate_layer3_rules(packet)
+
+    start_telegram_ingress_node(int(api_id), api_hash, route, session_name=session_name)
 
 
 _engine_thread: threading.Thread | None = None
@@ -150,7 +162,7 @@ def is_engine_running() -> bool:
     return _engine_running
 
 
-def start_engine(persona: str = None, api_id: int = None, api_hash: str = None, session_name: str = "honeypot_user") -> dict:
+def start_engine(persona: str = None, api_id: int = None, api_hash: str = None, session_name: str = "honeypot_user", owner_id=None) -> dict:
     """
     Fires the whole pipeline on a background thread instead of requiring a
     terminal. Telethon's client needs its own asyncio event loop since it's
@@ -172,7 +184,7 @@ def start_engine(persona: str = None, api_id: int = None, api_hash: str = None, 
             _engine_running = True
             asyncio.set_event_loop(asyncio.new_event_loop())
             try:
-                run_honeypot_system(interactive=False, api_id=api_id, api_hash=api_hash, session_name=session_name)
+                run_honeypot_system(interactive=False, owner_id=owner_id, api_id=api_id, api_hash=api_hash, session_name=session_name)
             except Exception as e:
                 print(f"🔥 [ENGINE CRASH]: {e}")
             finally:

@@ -175,6 +175,7 @@ Return ONLY valid JSON. No explanation, no markdown.
     except Exception as e:
         print(f"[Extractor]: Ollama call failed -> {e}")
         return {
+            "fallback": True,
             "scam_type": "unknown",
             "confidence_note": "LLM unavailable — rule-based extraction only",
             "missed_entities": [],
@@ -224,7 +225,8 @@ def run_extraction(session_id: str, final_p_scam: float) -> dict:
     report_dict["scam_type"]       = llm_data.get("scam_type", "unknown")
     report_dict["confidence_note"] = llm_data.get("confidence_note", "")
 
-    save_report(session_id, report_dict)
+    report_dict["analysis_mode"] = "rules" if llm_data.get("fallback") else "ai"
+    report_dict["_version"] = save_report(session_id, report_dict)
     print(f"[Layer 5]: Extraction complete. Report saved for session {session_id}")
 
     return report_dict

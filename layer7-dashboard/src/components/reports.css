@@ -1,0 +1,8 @@
+@media print {
+  body:has(.archive) :is(canvas, .crt-overlay, header, .consumer-grid > :first-child, .report-column > :first-child) { display:none !important }
+  body:has(.archive), body:has(.archive) * { background:white !important; color:black !important; box-shadow:none !important; text-shadow:none !important; backdrop-filter:none !important }
+  .consumer-grid:has(.archive) { display:block; padding:0 }
+  .archive > header { display:block !important }
+  .archive button { display:none }
+  .archive p, .archive h3 { break-inside:avoid }
+}

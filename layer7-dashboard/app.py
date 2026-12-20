@@ -186,6 +186,9 @@ def get_current_user_context(token: str = Depends(oauth2_scheme)):
     except jwt.InvalidTokenError:
         raise HTTPException(status_code=401, detail="Session signature invalid.")
 
+from report_archive import install_reports
+install_reports(app, get_current_user_context)
+
 # --- API Endpoints ---
 
 @app.post("/api/v1/auth/register", tags=["Authentication"])
@@ -242,7 +245,9 @@ def update_credentials(payload: dict, current_user: dict = Depends(get_current_u
     return {"status": "success", "message": "Credential setting mutations anchored cleanly."}
 
 @app.post("/api/v1/interception/setup-link", tags=["Ingress Handshake"])
-async def setup_telegram_link(payload: SetupLinkPayload):
+async def setup_telegram_link(payload: SetupLinkPayload, user=Depends(get_current_user_context)):
+    if payload.username != user["username"]:
+        raise HTTPException(403, "Account mismatch")
     final_id = payload.api_id if payload.api_id != 0 else int(os.getenv("TELEGRAM_API_ID", 0))
     final_hash = payload.api_hash if payload.api_hash.strip() else os.getenv("TELEGRAM_API_HASH")
 
@@ -279,7 +284,9 @@ async def setup_telegram_link(payload: SetupLinkPayload):
     return {"status": "awaiting_verification", "message": "MTProto authorization handshake initiated."}
 
 @app.post("/api/v1/interception/verify-code", tags=["Ingress Handshake"])
-async def verify_telegram_code(payload: VerifyCodePayload):
+async def verify_telegram_code(payload: VerifyCodePayload, user=Depends(get_current_user_context)):
+    if payload.username != user["username"]:
+        raise HTTPException(403, "Account mismatch")
     cache = TELEGRAM_HANDSHAKE_CACHE.get(payload.username)
     if not cache:
         raise HTTPException(status_code=400, detail="Handshake context dropped or expired. Restart setup process.")
@@ -301,7 +308,7 @@ async def verify_telegram_code(payload: VerifyCodePayload):
     finally:
         await client.disconnect()
         
-    print(f"🟢 [DAEMON ACTIVATED]: Core wrapper authenticated code successfully: {payload.code}")
+    print("[Telegram] Verification successful")
     
     conn = get_db()
     cursor = conn.cursor()
@@ -334,7 +341,7 @@ def boot_engine(payload: BootEnginePayload, current_user: dict = Depends(get_cur
     conn = get_db()
     cursor = conn.cursor()
     cursor.execute("""
-        SELECT c.api_id, c.api_hash FROM user_telegram_configs c
+        SELECT u.id AS owner_id, c.api_id, c.api_hash FROM user_telegram_configs c
         JOIN web_users u ON u.id = c.user_id
         WHERE u.username = ? AND c.is_active = 1
     """, (current_user["username"],))
@@ -352,7 +359,7 @@ def boot_engine(payload: BootEnginePayload, current_user: dict = Depends(get_cur
             persona=payload.persona, 
             api_id=row["api_id"], 
             api_hash=decrypted_hash, 
-            session_name=target_session
+            owner_id=row["owner_id"], session_name=target_session
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -367,6 +374,8 @@ def engine_status(current_user: dict = Depends(get_current_user_context)):
 
 @app.post("/api/v1/developer/sandbox_turn", tags=["Developer Simulation"])
 def execute_sandbox_simulation_turn(payload: SandboxTurnPayload):
+    if not payload.session_id.startswith("sandbox-"):
+        raise HTTPException(400, "Expected a sandbox session")
     existing_turns = get_conversation(payload.session_id)
     turns = (len(existing_turns) // 2) + 1
 
@@ -439,9 +448,11 @@ def list_captured_transcripts(username: str, current_user: dict = Depends(get_cu
     # Reads from conversation_turns directly
     cursor.execute("""
         SELECT session_id, timestamp, sender, message, p_scam AS scam_probability, phone_number
-        FROM conversation_turns 
+        FROM conversation_turns
+        WHERE channel='telegram' AND session_id LIKE
+          ('tg:' || (SELECT id FROM web_users WHERE username=?) || ':%')
         ORDER BY id ASC
-    """)    
+    """, (current_user["username"],))    
         
     rows = cursor.fetchall()
     conn.close()
@@ -472,11 +483,9 @@ def wipe_evidence_locker(username: str, current_user: dict = Depends(get_current
             cursor.execute("DELETE FROM conversations WHERE username = 'developer_sandbox'")
             cursor.execute("DELETE FROM conversation_turns WHERE channel = 'sandbox'")
         else:
-            # Wipe everything from the database tables storing conversational evidence
-            cursor.execute("DELETE FROM conversation_turns")
-            cursor.execute("DELETE FROM conversation")
-            cursor.execute("DELETE FROM intelligence_reports")
-            cursor.execute("DELETE FROM conversations")
+            owner = cursor.execute("SELECT id FROM web_users WHERE username=?", (username,)).fetchone()
+            for table in ("conversation_turns", "conversation", "intelligence_reports", "report_versions"):
+                cursor.execute(f"DELETE FROM {table} WHERE session_id LIKE ?", (f"tg:{owner['id']}:%",))
         
         conn.commit()
     except Exception as e:

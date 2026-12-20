@@ -1,3 +1,53 @@
+WINDOWS UPGRADE   |   Consumer intelligence reports
+
+1. Start Docker Desktop in the same Windows account and Docker context.
+   In PowerShell inside your OLD Honeypot folder run
+
+   docker compose down
+
+   Never add -v. Keep the honeypot-laptop_local-data volume. If possible,
+   back it up privately via Docker Desktop before updating. It contains
+   account secrets and Telegram sessions as well as your database.
+
+2. Extract this entire ZIP to a NEW folder. Open the inner Honeypot folder
+   containing docker-compose.yml. Open PowerShell there and run
+
+   docker compose up -d --build
+
+   The Compose project name and volume names are unchanged. Existing model
+   downloads are reused. The Python classifiers train again on startup.
+
+3. Open http://localhost:8080/panel and press Ctrl+F5. Sign in using your
+   existing Consumer login. If you see an empty new installation, check
+   the Docker context and existing volume before registering a new user.
+
+4. In Intelligence Reports, choose an imported report and click Reanalyze.
+   This can take several minutes on CPU. The page refreshes automatically.
+   You do not need to deploy the Telegram engine for reanalysis. It uses
+   stored messages and saves a separate version. Old Layer 6 output existed
+   only in logs. Newly computed scores can differ from those earlier logs.
+
+   Old data lacked owners. On first startup the app imports numeric Telegram
+   sessions only for a single Consumer with an active Telegram configuration
+   and no other linked account. Ambiguous rows remain in the database, hidden.
+   The importer assumes this sole account owned the historic data. Do not use
+   this automatic migration for a volume previously shared by multiple people.
+
+5. For new live reports, deploy the engine again when ready for auto-replies.
+   The existing trigger requires at least three incoming messages in a session
+   and a decision score of 0.70 or more. Layer 5 is saved first. Layer 6 adds
+   its threat assessment. A timeout may yield rules-only results. Reanalyze
+   to retry. The dashboard distinguishes older results retained after a timeout.
+
+Storage and privacy
+   Every saved version stays in /data/honeypot_conversations.db in local-data.
+   Ordinary stops, restarts and image rebuilds preserve these records. Wipe
+   History removes your saved chats and reports. Volume deletion, Docker resets
+   or disk loss can destroy them. Keep private backups. JSON and Print / PDF
+   export the selected report only. Common identifiers are masked but free
+   text may still contain personal information. Treat these files as sensitive.
+   Raw conversations remain in the local database. Review AI output manually.
+
 Windows laptop edition • Dashboard and text agent
 Based on Jairus25/LLM-honeypot-agent-langchain commit 407eef1
 

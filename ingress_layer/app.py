@@ -19,9 +19,6 @@ from ml_model.pipeline import run_layer2_engine
 from ingress_layer.utils.translator import translate_to_english, local_english_to_indic
 from ingress_layer.utils.language_detector import detect_language
 
-# Dynamic Import Wrapper matching decision gate orchestration layouts
-_LAYER3_CALLBACK_ROUTER = None
-SESSION_TELEMETRY = {}
 
 # ─── MTPROTO INTERCEPTION LOGIC ──────────────────────────────────────────────
 
@@ -37,8 +34,7 @@ def start_telegram_ingress_node(api_id: int, api_hash: str, layer3_router_func, 
     """
     Initializes and starts the persistent background client listener.
     """
-    global _LAYER3_CALLBACK_ROUTER
-    _LAYER3_CALLBACK_ROUTER = layer3_router_func
+    SESSION_TELEMETRY = {}
 
     session_path = resolve_telethon_session_path(session_name)
     client = TelegramClient(session_path, api_id, api_hash)
@@ -97,10 +93,10 @@ def start_telegram_ingress_node(api_id: int, api_hash: str, layer3_router_func, 
         }
 
         # 4. DECISION GATE ROUTING (Layer 3 & 4 Graph)
-        if _LAYER3_CALLBACK_ROUTER:
+        if layer3_router_func:
             # Send continuous "typing..." action state down the socket while LLM processes
             async with client.action(event.chat_id, 'typing'):
-                english_reply = await _LAYER3_CALLBACK_ROUTER(raw_telemetry_packet)
+                english_reply = await layer3_router_func(raw_telemetry_packet)
 
             if not english_reply or "[Ingress Log]" in str(english_reply) or str(english_reply).strip() == "":
                 print(f"🤫 [SYSTEM] Message evaluated as legitimate baseline. Suppressing agent intervention.")

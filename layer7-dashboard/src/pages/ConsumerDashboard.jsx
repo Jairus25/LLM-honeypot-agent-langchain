@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useCallback } from "react";
 import { Radio, Trash2, PhoneCall, ShieldAlert, Link2, CheckCircle2, Unlink } from "lucide-react";
+import IntelligenceReports from "../components/IntelligenceReports.jsx";
 import GlassCard from "../components/GlassCard.jsx";
 import StatusPill from "../components/StatusPill.jsx";
 import { useAuth } from "../context/AuthContext.jsx";
@@ -24,6 +25,8 @@ export default function ConsumerDashboard() {
   const [linkBusy, setLinkBusy] = useState(false);
   const [unlinkBusy, setUnlinkBusy] = useState(false);
 
+  const [reports, showReports] = useState(true);
+  const [epoch, reset] = useState(0);
   const [logs, setLogs] = useState([]);
   const [logsError, setLogsError] = useState(null);
   const [logsLoading, setLogsLoading] = useState(true);
@@ -150,6 +153,7 @@ export default function ConsumerDashboard() {
       await historyApi.clear(user.username);
       setWipeStatus({ tone: "ok", message: "Historical data wiped." });
       setLogs([]);
+      reset(n => n + 1);
     } catch (err) {
       setWipeStatus({
         tone: "error",
@@ -183,7 +187,7 @@ export default function ConsumerDashboard() {
   }, {});
 
   return (
-    <div className="mx-auto grid max-w-6xl gap-5 px-5 py-6 lg:grid-cols-[360px_1fr]">
+    <div className="mx-auto grid max-w-6xl gap-5 px-5 py-6 consumer-grid grid-cols-1 lg:grid-cols-[360px_minmax(0,1fr)]">
       <div className="space-y-5">
         <GlassCard
           eyebrow="Layer 1 :: Ingress"
@@ -338,8 +342,7 @@ export default function ConsumerDashboard() {
 
         <GlassCard eyebrow="Data Management" title="Wipe History">
           <p className="mb-3 text-xs text-ink-dim">
-            Permanently deletes every intercepted conversation turn tied to your account from the
-            Layer 4/5 store. This cannot be undone.
+            Permanently deletes your intercepted chats and all saved report versions. This cannot be undone.
           </p>
           {!wipeConfirm ? (
             <button
@@ -379,6 +382,12 @@ export default function ConsumerDashboard() {
         </GlassCard>
       </div>
 
+      <div className="report-column min-w-0 space-y-4 max-lg:row-start-1">
+        <div className="flex gap-2 text-xs">
+          <button aria-pressed={reports} className={`${reports ? "btn-primary" : "btn-ghost"} flex-1 rounded-md py-3`} onClick={() => showReports(true)}>Intelligence Reports</button>
+          <button aria-pressed={!reports} className={`${reports ? "btn-ghost" : "btn-primary"} flex-1 rounded-md py-3`} onClick={() => { showReports(false); loadLogs(); }}>Chat Logs</button>
+        </div>
+        {reports ? <IntelligenceReports key={epoch} /> :
       <GlassCard
         eyebrow="Layer 4/5 :: Store"
         title="Intercepted Chat Logs"
@@ -402,7 +411,7 @@ export default function ConsumerDashboard() {
                 <div key={sessionId} className="rounded-md border border-neon-dim/15 p-3">
                   <div className="mb-2 flex items-center justify-between">
                     <p className="text-[11px] uppercase tracking-wider text-ink-dim">
-                      session :: {sessionId.slice(0, 12)}
+                      chat …{sessionId.slice(-4)}
                     </p>
                     <p className="text-[11px] uppercase tracking-wider text-neon-bright">
                       {phoneNumber ? phoneNumber : "number unavailable"}
@@ -430,7 +439,8 @@ export default function ConsumerDashboard() {
             })}
           </div>
         )}
-      </GlassCard>
+      </GlassCard>}
+      </div>
     </div>
   );
 }
