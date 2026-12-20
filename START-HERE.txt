@@ -1,0 +1,48 @@
+Windows laptop edition • Dashboard and text agent
+Based on Jairus25/LLM-honeypot-agent-langchain commit 407eef1
+
+1. Start Docker Desktop in Linux container mode. Use an approved installation.
+   You need an internet connection for the first run. The two Qwen models
+   total about 7.7 GB, plus Docker images and translation data. Reserve at
+   least 25 GB of free disk space as a practical starting point.
+2. Extract the whole ZIP. Open the folder containing docker-compose.yml.
+   Click the File Explorer address bar, type powershell and press Enter.
+3. Run this command and wait for it to finish.
+
+   docker compose up --build -d
+
+4. Open http://127.0.0.1:8080 in your browser. Register a Developer account
+   to try simulated messages without linking Telegram. The API documentation
+   is at http://127.0.0.1:8000/docs. Use test data only.
+
+This laptop edition uses Docker for Python, Nginx, and Ollama. It runs on CPU,
+so replies may be slow. It prepares qwen3:4b-instruct and qwen3:8b, trains
+the two classifiers and creates private keys locally. The models container
+is a setup task. Exited (0) for that service is expected. No .env is needed.
+Optional voice services are excluded. Leave live Telegram disconnected for
+local testing. Linking an account and deploying enables automatic replies.
+
+The original translator downloads Hugging Face models with trust_remote_code
+enabled. Review ingress_layer/utils/translator.py before starting. Restricted
+access to AI4Bharat models can prevent translation even if the dashboard opens.
+If model access is unavailable, use English examples for the first check.
+
+Useful PowerShell commands in the same folder
+
+   docker compose ps -a
+   docker compose logs --tail=60 models layer7-api
+   docker compose exec layer7-api python test_language.py
+   docker compose down
+   docker compose up -d
+
+Use down to stop and up -d to restart. Keep the Docker volumes. Removing
+volumes deletes stored data, credentials, encryption keys and cached models.
+Do not share credentials, chat logs, session files or the local-data volume.
+If a build fails, check Docker Desktop is running and has enough disk space.
+If an organization policy blocks a component, contact your administrator.
+
+This ZIP uses its own Compose and API image configuration. Follow this file
+for startup in place of the upstream manual setup in README.md.
+
+The dashboard is prebuilt from the included frontend source. If you edit it,
+rebuild with npm and replace docker/frontend/dashboard with the dist contents.
