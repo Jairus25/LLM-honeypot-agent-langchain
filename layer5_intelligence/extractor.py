@@ -203,7 +203,7 @@ def run_extraction(session_id: str, final_p_scam: float) -> dict:
     all_tactics = list(set(tactics + llm_data.get("additional_tactics", [])))
 
     agent_turns = [t["sender"] for t in conversation if is_agent_message(t["sender"])]
-    used_persona = agent_turns[0] if agent_turns else "Margaret"
+    used_persona = agent_turns[-1] if agent_turns else "Margaret"
 
     report = IntelligenceReport(
         session_id=session_id,

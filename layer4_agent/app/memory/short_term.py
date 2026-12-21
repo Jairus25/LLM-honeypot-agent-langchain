@@ -15,7 +15,7 @@ class ShortTermMemory:
 
         upsert_conversation(session_id=session_id, phone_number=phone_number, channel=channel)
 
-    def add_turn(self, sender: str, message: str, p_scam: float = 0.0):
+    def add_turn(self, sender: str, message: str, p_scam: float = 0.0, original_text=None, detected_language=None):
         self.turn_counter += 1
         turn = {
             "turn_number": self.turn_counter,
@@ -34,7 +34,7 @@ class ShortTermMemory:
             message=message,
             p_scam=p_scam,
             channel=self.channel,
-            phone_number=self.phone_number
+            phone_number=self.phone_number, original_text=original_text, detected_language=detected_language
         )
         print(f"[ShortTermMemory]: Turn {self.turn_counter} saved — {sender}: {message[:40]}...")
 

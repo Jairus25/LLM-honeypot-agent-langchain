@@ -73,6 +73,10 @@ def initialize_db():
         )
     """)
 
+    for column in ("original_text", "reviewed_language", "verdict", "detected_language"):
+        if not _column_exists(cursor,"conversation_turns",column):
+            cursor.execute(f"ALTER TABLE conversation_turns ADD COLUMN {column} TEXT")
+
     if not _column_exists(cursor, "conversation_turns", "phone_number"):
         cursor.execute("ALTER TABLE conversation_turns ADD COLUMN phone_number TEXT")
         print("[SQLite]: Migrated conversation_turns -> added phone_number column.")
@@ -114,14 +118,15 @@ def upsert_conversation(session_id: str, phone_number: str = None, channel: str 
 
 
 def save_turn(session_id: str, turn_number: int, sender: str, message: str,
-              p_scam: float = 0.0, channel: str = "telegram", phone_number: str = None):
+              p_scam: float = 0.0, channel: str = "telegram", phone_number: str = None,
+              original_text=None, detected_language=None):
     conn = get_connection()
     cursor = conn.cursor()
     cursor.execute("""
         INSERT INTO conversation_turns 
-        (session_id, turn_number, sender, message, timestamp, p_scam, channel, phone_number)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    """, (session_id, turn_number, sender, message, datetime.now().isoformat(), p_scam, channel, phone_number))
+        (session_id, turn_number, sender, message, timestamp, p_scam, channel, phone_number, original_text, detected_language)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """, (session_id, turn_number, sender, message, datetime.now().isoformat(), p_scam, channel, phone_number, original_text, detected_language))
     conn.commit()
     conn.close()
 

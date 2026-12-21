@@ -17,7 +17,8 @@ ROOT_DIR = os.path.abspath(os.path.join(CURRENT_DIR, ".."))
 # Framework Engine Imports
 from ml_model.pipeline import run_layer2_engine
 from ingress_layer.utils.translator import translate_to_english, local_english_to_indic
-from ingress_layer.utils.language_detector import detect_language
+from ingress_layer.utils.language_detector import detect_language, LANGUAGE_MAP
+from learning import examples, nearest, adapt
 
 
 # ─── MTPROTO INTERCEPTION LOGIC ──────────────────────────────────────────────
@@ -30,19 +31,25 @@ def resolve_telethon_session_path(session_name: str) -> str:
     return session_name
 
 
-def start_telegram_ingress_node(api_id: int, api_hash: str, layer3_router_func, session_name: str = "honeypot_user"):
+def start_telegram_ingress_node(api_id: int, api_hash: str, layer3_router_func, session_name: str = "honeypot_user", owner_id=None, control=None):
     """
     Initializes and starts the persistent background client listener.
     """
     SESSION_TELEMETRY = {}
 
     session_path = resolve_telethon_session_path(session_name)
-    client = TelegramClient(session_path, api_id, api_hash)
+    client = TelegramClient(session_path, api_id, api_hash, sequential_updates=True)
+
+    def active():
+        return control is None or (control.ready.is_set() and not control.stop.is_set())
 
     @client.on(events.NewMessage(incoming=True, func=lambda e: e.is_private))
     async def auto_intercept_handler(event):
+        if not active():
+            return
+        choice = control.persona if control else "auto"
         sender = await event.get_sender()
-        if not event.raw_text or not sender:
+        if not event.raw_text or not event.raw_text.strip() or not sender:
             return
 
         scammer_phone = getattr(sender, "phone", None)  # 🟢 NEW
@@ -59,8 +66,7 @@ def start_telegram_ingress_node(api_id: int, api_hash: str, layer3_router_func, 
         if scammer_id not in SESSION_TELEMETRY:
             SESSION_TELEMETRY[scammer_id] = {
                 "turns": 0,
-                "last_message_time": provided_time,
-                "detected_script": "eng_Latn"
+                "last_message_time": provided_time
             }
 
         session = SESSION_TELEMETRY[scammer_id]
@@ -70,22 +76,39 @@ def start_telegram_ingress_node(api_id: int, api_hash: str, layer3_router_func, 
 
         print(f"\n📥 [AUTOMATED INTERCEPT] From user {scammer_id}: '{raw_text[:50]}...'")
 
+        prediction = "unknown"
         # 1. PERIMETER TRANSLATION: Detect and Normalize text to English
         try:
             language_info = detect_language(raw_text)
-            session["detected_script"] = language_info["script_tag"]
-            normalized_english_text = translate_to_english(raw_text, src_lang=language_info["script_tag"])
+            rows = examples(owner_id)
+            prediction = language_info["prediction"]
+            if prediction in LANGUAGE_MAP:
+                prediction = nearest(rows,raw_text,"reviewed_language") or prediction
+            script = LANGUAGE_MAP.get(prediction,language_info["script_tag"])
+            normalized_english_text = await asyncio.to_thread(translate_to_english,raw_text,script)
         except Exception as e:
-            print(f"⚠️ [MOCK FALLBACK] Language detection skipped: {e}")
-            normalized_english_text = raw_text
+            print(f"[Layer 1] Normalization failed. Reply withheld. {e}")
+            if owner_id is not None:
+                from layer4_agent.app.memory.short_term import ShortTermMemory
+                history = ShortTermMemory(session_id=f"tg:{owner_id}:{scammer_id}", channel="telegram")
+                history.add_turn(sender="scammer",message=raw_text,original_text=raw_text,
+                                 detected_language=f"{prediction} (translation failed, no reply)",
+                                 p_scam=None)
+            session["turns"] -= 1
+            return
 
+        if not active():
+            return
         # 2. SIGNAL ANALYSIS (Layer 2)
-        ml_signals = run_layer2_engine(normalized_english_text)
+        ml_signals = adapt(run_layer2_engine(normalized_english_text), rows, normalized_english_text)
 
         # 3. PIPELINE TELEMETRY ASSEMBLY
         raw_telemetry_packet = {
             "user_id": scammer_id,
+            "persona_choice": choice,
             "text": normalized_english_text,
+            "original_text": raw_text,
+            "detected_language": prediction,
             "turns": session["turns"],
             "last_delta_t": round(time_gap, 2),
             "ml_signals": ml_signals,
@@ -98,16 +121,22 @@ def start_telegram_ingress_node(api_id: int, api_hash: str, layer3_router_func, 
             async with client.action(event.chat_id, 'typing'):
                 english_reply = await layer3_router_func(raw_telemetry_packet)
 
+            if not active():
+                return
             if not english_reply or "[Ingress Log]" in str(english_reply) or str(english_reply).strip() == "":
                 print(f"🤫 [SYSTEM] Message evaluated as legitimate baseline. Suppressing agent intervention.")
                 return
 
-            # Re-localize output back into the scammer's native dialect
+            # Keep the original writing style even when normalization used a native script tag.
             try:
-                final_reply = local_english_to_indic(str(english_reply), session["detected_script"])
-            except Exception:
-                final_reply = str(english_reply)
+                style = "tanglish" if prediction == "tanglish" else script
+                final_reply = await asyncio.to_thread(local_english_to_indic, str(english_reply), style)
+            except Exception as e:
+                print(f"[Layer 1] Reply translation failed. Reply withheld. {e}")
+                return
 
+            if not active():
+                return
             # 5. MITIGATION ENFORCEMENT
             print(f"📡 [COUNTER-ATTACK VECTOR] Deploying honeypot reply: '{final_reply}'")
 
@@ -124,8 +153,18 @@ def start_telegram_ingress_node(api_id: int, api_hash: str, layer3_router_func, 
                 print(f"⚠️ Chat archiving failed: {e}")
 
             # Send the automated response string directly back to the scammer
-            await event.reply(final_reply)
+            if not active():
+                return
+            try:
+                await event.reply(final_reply)
+            except Exception as exc:
+                print(f"[Telegram] Send failed ({type(exc).__name__})")
+                raise
+            print(f"[Telegram] Send accepted, style={style}, words={len(final_reply.split())}")
 
-    print("🚀 [CLIENT BACKGROUND DAEMON] Persistent background account surveillance engine online.")
-    client.start()
-    client.run_until_disconnected()
+    if control is None:
+        client.start()
+        client.run_until_disconnected()
+    else:
+        from engine_control import supervise
+        asyncio.get_event_loop().run_until_complete(supervise(client, control))

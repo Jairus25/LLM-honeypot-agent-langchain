@@ -8,7 +8,6 @@ import sys
 import json
 from dotenv import load_dotenv
 import asyncio
-import threading
 
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT_DIR = os.path.abspath(os.path.join(CURRENT_DIR, ".."))
@@ -33,10 +32,10 @@ with layer4_app_namespace():
     from layer4_agent.app.orchestrator.persona_manager import (
         prompt_terminal_persona_selection,
         get_boot_selected_persona,
-        set_boot_persona,
     )
 from layer5_intelligence.extractor import run_extraction
 from report_archive import analyze, initialize_archive
+from layer4_agent.short_reply import compact_reply
 from decision_gate.scoring import compute_force_graph_score
 
 if _original_app_module is not None:
@@ -47,7 +46,14 @@ else:
 HONEYPOT_STATE_MACHINE = compile_orchestrator_graph()
 
 async def evaluate_layer3_rules(raw_packet: dict) -> str:
-    global HONEYPOT_STATE_MACHINE
+    # Keep Telethon responsive to disconnect requests during blocking Ollama calls.
+    return await asyncio.to_thread(_process_turn, raw_packet)
+
+
+def _process_turn(raw_packet):
+    stop = raw_packet.get("stop_event")
+    if stop and stop.is_set():
+        return ""
 
     user_id = raw_packet["user_id"]
     text_content = raw_packet["text"]
@@ -59,14 +65,19 @@ async def evaluate_layer3_rules(raw_packet: dict) -> str:
     print(f"🔍 [LAYER 3 DEBUG] text='{text_content[:50]}' | p_scam={p_scam_computed} | turns={turns} | tactic={tactic}")
 
     memory_manager = ShortTermMemory(session_id=user_id, channel="telegram", phone_number=phone_number)
-    memory_manager.add_turn(sender="scammer", message=text_content, p_scam=p_scam_computed)
+    memory_manager.add_turn(sender="scammer", message=text_content, p_scam=p_scam_computed,
+                            original_text=raw_packet.get("original_text"),
+                            detected_language=raw_packet.get("detected_language"))
 
     force_graph_score = compute_force_graph_score(turns, p_scam_computed) 
 
     boot_persona = get_boot_selected_persona()
     tactic_lower = tactic.lower()
 
-    if p_scam_computed >= 0.75:
+    choice = raw_packet.get("persona_choice", "auto")
+    if choice != "auto":
+        selected_persona = choice
+    elif p_scam_computed >= 0.75:
         # Dynamic switching logic
         if any(x in tactic_lower for x in ["tech", "support"]): selected_persona = "Raj"
         elif any(x in tactic_lower for x in ["crypto", "romance", "freelance"]): selected_persona = "Chloe"
@@ -99,6 +110,11 @@ async def evaluate_layer3_rules(raw_packet: dict) -> str:
     print(f"🔄 [LAYER 3] Dynamic persona set to: '{selected_persona}'. Handing payload to Layer 4 machine...")
     final_persona_reply = execute_layer4_cascade(HONEYPOT_STATE_MACHINE, layer4_input_context)
 
+    if stop and stop.is_set():
+        return ""
+    if raw_packet.get("detected_language") in ("eng_Latn", "tanglish"):
+        final_persona_reply = compact_reply(final_persona_reply, text_content)
+
     memory_manager.add_turn(sender=selected_persona, message=final_persona_reply, p_scam=force_graph_score)
 
     if force_graph_score >= 0.70 and turns >= 3:
@@ -116,21 +132,17 @@ async def evaluate_layer3_rules(raw_packet: dict) -> str:
 
     return final_persona_reply
 
-def run_honeypot_system(interactive: bool = True, api_id: int = None, api_hash: str = None, session_name: str = "honeypot_user", owner_id=None):
+def run_honeypot_system(interactive: bool = True, api_id: int = None, api_hash: str = None, session_name: str = "honeypot_user", owner_id=None, control=None):
     """
     interactive=True  -> legacy CLI boot (`python router.py`), terminal prompt,
                           reads TELEGRAM_API_ID/HASH from .env.
-    interactive=False -> API boot; persona must already be armed via
-                          set_boot_persona(), and api_id/api_hash come from
-                          the calling user's decrypted user_telegram_configs
-                          row, not a single shared .env pair.
+    interactive=False -> use the authenticated dashboard listener and its live persona.
     """
     if interactive:
         prompt_terminal_persona_selection()
         api_id = os.getenv("TELEGRAM_API_ID")
         api_hash = os.getenv("TELEGRAM_API_HASH")
     else:
-        print(f"🔒 [PERSONA PRE-ARMED]: Engine booting with baseline -> '{get_boot_selected_persona()}'")
         api_id = api_id or os.getenv("TELEGRAM_API_ID")
         api_hash = api_hash or os.getenv("TELEGRAM_API_HASH")
 
@@ -149,51 +161,13 @@ def run_honeypot_system(interactive: bool = True, api_id: int = None, api_hash: 
     async def route(packet):
         if owner_id is not None:
             packet = {**packet, "user_id": f"tg:{owner_id}:{packet['user_id']}"}
+        if control:
+            packet["stop_event"] = control.stop
         return await evaluate_layer3_rules(packet)
 
-    start_telegram_ingress_node(int(api_id), api_hash, route, session_name=session_name)
+    start_telegram_ingress_node(int(api_id), api_hash, route, session_name=session_name,
+                                owner_id=owner_id, control=control)
 
-
-_engine_thread: threading.Thread | None = None
-_engine_lock = threading.Lock()
-_engine_running = False
-
-def is_engine_running() -> bool:
-    return _engine_running
-
-
-def start_engine(persona: str = None, api_id: int = None, api_hash: str = None, session_name: str = "honeypot_user", owner_id=None) -> dict:
-    """
-    Fires the whole pipeline on a background thread instead of requiring a
-    terminal. Telethon's client needs its own asyncio event loop since it's
-    running outside FastAPI's main loop/thread.
-    """
-    global _engine_thread, _engine_running
-
-    with _engine_lock:
-        if _engine_running:
-            return {"status": "already_running", "persona": get_boot_selected_persona()}
-
-        if persona:
-            set_boot_persona(persona)
-        elif not get_boot_selected_persona():
-            raise ValueError("No persona selected. Pass persona= or call set_boot_persona() first.")
-
-        def _boot():
-            global _engine_running
-            _engine_running = True
-            asyncio.set_event_loop(asyncio.new_event_loop())
-            try:
-                run_honeypot_system(interactive=False, owner_id=owner_id, api_id=api_id, api_hash=api_hash, session_name=session_name)
-            except Exception as e:
-                print(f"🔥 [ENGINE CRASH]: {e}")
-            finally:
-                _engine_running = False
-
-        _engine_thread = threading.Thread(target=_boot, daemon=True, name="honeypot-engine")
-        _engine_thread.start()
-
-    return {"status": "started", "persona": get_boot_selected_persona()}
 
 if __name__ == "__main__":
     run_honeypot_system()

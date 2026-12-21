@@ -26,6 +26,8 @@ services:
       context: .
       dockerfile: docker/layer7-api/Dockerfile
     environment:
+      TRANSLATION_BACKEND: ${TRANSLATION_BACKEND:-ollama}
+      HF_TOKEN: ${HF_TOKEN:-}
       SQLITE_DB_PATH: /data/honeypot_conversations.db
       TELETHON_SESSION_DIR: /data/sessions
       OLLAMA_BASE_URL: http://ollama:11434

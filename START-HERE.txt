@@ -1,3 +1,69 @@
+WINDOWS UPDATE   |   Translation and reviewed learning
+
+For the existing Reports edition, stop Compose with docker compose down.
+Keep the volumes and a private backup. Copy the contents of the extracted
+Honeypot folder over your existing Honeypot folder, replacing matching files.
+For the small update ZIP, this merge is required. For the full ZIP, you can
+instead use a new folder. Use the same Docker Desktop context as before.
+
+Open PowerShell in the folder containing docker-compose.yml and run
+
+   docker compose up -d --build
+   docker compose exec layer7-api python test_translator.py
+
+The second command makes real local requests. Review the printed translations
+and return translations for meaning. They may take several minutes on CPU.
+Open http://localhost:8080/panel and press Ctrl+F5. Redeploy the engine only
+when ready for live replies. Use a consenting second account to test.
+
+LEARNING
+Consumer > Chat Logs > Review for learning on an incoming message.
+Confirm the original language and/or Scam or Legitimate and click Save review.
+Leave uncertain labels blank. Clear review removes that example. Reopen Chat
+Logs to refresh. Older turns without original text support verdicts only.
+
+This is account-specific instance-based learning. The current 500 most recent
+reviewed incoming turns by message ID supply training examples. The app
+rebuilds a character TF-IDF nearest-neighbor classifier on demand. It accepts
+exact matches of 4+ characters or close matches of 14+ characters (cosine
+similarity >= 0.82 for language and >= 0.90 for scam verdict). Conflicting
+matches abstain. A verdict contributes 40% to the adjusted score, with 60%
+from the base classifier. These are heuristics, not calibrated probabilities.
+Language feedback adjusts Latin-script detection. Native scripts are routed
+directly. Verdicts use the English-normalized message. A correction does not
+change older reports or guarantee a particular reply. The global models stay
+independent of unverified messages. No training labels are inferred from the
+old sender name "scammer". Wipe History also removes the review examples.
+The database now includes original incoming text. Protect the local volume.
+
+TRANSLATION
+Default translation runs locally on the existing Ollama qwen3:4b-instruct.
+English passes through. Supported native scripts are Tamil, Bengali and
+Devanagari (assumed Hindi). Latin-script mixed input uses the language model.
+Translation errors withhold automatic replies. Incoming translation failures
+are marked unscored in Chat Logs. Check docker compose logs --tail 80 layer7-api
+and docker compose exec ollama ollama list if the smoke test fails.
+
+Optional IndicTrans2 for native scripts uses trust_remote_code. Review the
+model repositories before enabling. Request access with your own account at
+https://huggingface.co/ai4bharat/indictrans2-indic-en-dist-200M
+https://huggingface.co/ai4bharat/indictrans2-en-indic-dist-200M
+After approval create a private .env next to docker-compose.yml containing
+TRANSLATION_BACKEND=indictrans2
+HF_TOKEN=your_approved_read_token
+Run docker compose up -d and repeat the translation check. Romanized input
+still uses Ollama. Keep .env and Docker environment output private. Remove
+both entries and run docker compose up -d to return to local translation.
+
+VALIDATION
+Startup trains the base models. Language metrics use grouped out-of-fold
+predictions with fresh vectorizers, followed by fitting all unique examples.
+language_probe.csv is a small handwritten smoke test outside the training set.
+Scam evaluation holds out a grouped fold before fitting and re-fits features
+and classifiers separately for each inner fold. The similarity grouping is
+approximate and does not guarantee independent data from real senders.
+Run python -m unittest discover -s tests after training for offline checks.
+
 WINDOWS UPGRADE   |   Consumer intelligence reports
 
 1. Start Docker Desktop in the same Windows account and Docker context.
@@ -71,11 +137,6 @@ the two classifiers and creates private keys locally. The models container
 is a setup task. Exited (0) for that service is expected. No .env is needed.
 Optional voice services are excluded. Leave live Telegram disconnected for
 local testing. Linking an account and deploying enables automatic replies.
-
-The original translator downloads Hugging Face models with trust_remote_code
-enabled. Review ingress_layer/utils/translator.py before starting. Restricted
-access to AI4Bharat models can prevent translation even if the dashboard opens.
-If model access is unavailable, use English examples for the first check.
 
 Useful PowerShell commands in the same folder
 

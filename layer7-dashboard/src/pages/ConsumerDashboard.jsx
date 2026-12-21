@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useCallback } from "react";
 import { Radio, Trash2, PhoneCall, ShieldAlert, Link2, CheckCircle2, Unlink } from "lucide-react";
+import MessageReview from "../components/MessageReview.jsx";
 import IntelligenceReports from "../components/IntelligenceReports.jsx";
 import GlassCard from "../components/GlassCard.jsx";
 import StatusPill from "../components/StatusPill.jsx";
@@ -36,8 +37,12 @@ export default function ConsumerDashboard() {
   const [wipeStatus, setWipeStatus] = useState(null);
 
   const [personas, setPersonas] = useState([]);
-  const [selectedPersona, setSelectedPersona] = useState(null);
-  const [engineRunning, setEngineRunning] = useState(false);
+  const [selectedPersona, setSelectedPersona] = useState("auto");
+  const [phase, setPhase] = useState("checking");
+  const engineRunning = phase === "running";
+  const canStop = engineRunning || phase === "starting";
+  const canStart = phase === "idle" || phase === "failed";
+  const stateLabel = {running:"Live", starting:"Starting", stopping:"Stopping", idle:"Idle", failed:"Failed", busy:"In use", checking:"Checking"};
   const [engineBusy, setEngineBusy] = useState(false);
   const [engineError, setEngineError] = useState(null);
   const [engineStatusLoading, setEngineStatusLoading] = useState(false);
@@ -77,29 +82,44 @@ export default function ConsumerDashboard() {
     loadLogs();
   }, [loadLogs]);
 
+  const applyStatus = useCallback((data) => {
+    setPhase(data.status || (data.running ? "running" : "idle"));
+    if (data.persona) setSelectedPersona(data.persona);
+  }, []);
+
   useEffect(() => {
     if (stage !== "linked") return;
-
     let cancelled = false;
     setEngineStatusLoading(true);
-    Promise.all([engineApi.listPersonas(), engineApi.status()])
-      .then(([personasRes, statusRes]) => {
-        if (cancelled) return;
-        setPersonas(personasRes.data);
-        setEngineRunning(statusRes.data.running);
-        setSelectedPersona((prev) => prev || statusRes.data.persona || personasRes.data[0]?.id);
-      })
-      .catch(() => {
-        if (!cancelled) setEngineError("Could not reach Decision Gate — is the backend up?");
-      })
-      .finally(() => {
-        if (!cancelled) setEngineStatusLoading(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
+    engineApi.listPersonas().then(({data}) => {
+      if (!cancelled) setPersonas(data);
+    }).catch(() => {
+      if (!cancelled) setEngineError("Cannot load personas. Refresh to retry.");
+    }).finally(() => { if (!cancelled) setEngineStatusLoading(false); });
+    return () => { cancelled = true; };
   }, [stage]);
+
+  const [offline, setOffline] = useState(false);
+  useEffect(() => {
+    if (stage !== "linked" || engineBusy || unlinkBusy) return;
+    let cancelled = false, timer;
+    async function poll(){
+      let delay = 3000;
+      try {
+        const {data} = await engineApi.status();
+        if (cancelled) return;
+        applyStatus(data);
+        setOffline(false);
+        if (["starting","stopping"].includes(data.status)) delay = 600;
+      } catch {
+        if (!cancelled) setOffline(true);
+      } finally {
+        if (!cancelled) timer = setTimeout(poll, delay);
+      }
+    }
+    poll();
+    return () => {cancelled=true; clearTimeout(timer);};
+  }, [stage, engineBusy, unlinkBusy, applyStatus]);
 
   async function handleSetupLink(e) {
     e.preventDefault();
@@ -138,7 +158,8 @@ export default function ConsumerDashboard() {
       await interceptionApi.unlinkSession();
       setStage("idle");
       setCode("");
-      setEngineRunning(false);
+      setPhase("checking");
+      setSelectedPersona("auto");
     } catch (err) {
       alert(err?.response?.data?.detail || "Failed to disconnect Telegram session.");
     } finally {
@@ -165,19 +186,23 @@ export default function ConsumerDashboard() {
     }
   }
 
-  async function handleBootEngine() {
-    if (!selectedPersona) return;
+  async function controlEngine(action) {
     setEngineBusy(true);
     setEngineError(null);
     try {
-      const { data } = await engineApi.boot(selectedPersona);
-      setEngineRunning(data.status === "started" || data.status === "already_running");
-      if (data.persona) setSelectedPersona(data.persona);
+      const {data} = await action();
+      applyStatus(data);
+      setOffline(false);
     } catch (err) {
-      setEngineError(err?.response?.data?.detail || "Engine boot failed. Check backend logs.");
+      setEngineError(err?.response?.data?.detail || "Engine request failed. Check the status before retrying.");
     } finally {
       setEngineBusy(false);
     }
+  }
+
+  function choosePersona(id) {
+    if (engineRunning) controlEngine(() => engineApi.switchPersona(id));
+    else setSelectedPersona(id);
   }
 
   const grouped = logs.reduce((acc, turn) => {
@@ -194,7 +219,7 @@ export default function ConsumerDashboard() {
           title="Telegram Integration"
           actions={
             <StatusPill tone={stage === "linked" ? "active" : "idle"} pulse={stage === "linked"}>
-              {stage === "linked" ? "Daemon live" : "Not linked"}
+              {stage === "linked" ? "Linked" : "Not linked"}
             </StatusPill>
           }
         >
@@ -259,7 +284,7 @@ export default function ConsumerDashboard() {
                 {linkBusy
                   ? "Processing…"
                   : stage === "awaiting_code"
-                  ? "Verify & spawn daemon"
+                  ? "Verify and link"
                   : "Initiate handshake"}
               </button>
             </form>
@@ -267,12 +292,12 @@ export default function ConsumerDashboard() {
             <div className="space-y-3">
               <div className="flex items-center gap-3 rounded-md border border-neon-dim/30 bg-neon-soft/40 p-3 text-sm text-neon-bright">
                 <Radio size={16} className="animate-flicker" />
-                Background surveillance daemon is active for {form.phone || "your linked number"}.
+                Telegram linked to {form.phone || "your linked number"}.
               </div>
               <button
                 type="button"
                 onClick={handleUnlinkSession}
-                disabled={unlinkBusy}
+                disabled={unlinkBusy || engineBusy || canStop || phase === "stopping" || phase === "checking"}
                 className="btn-danger flex w-full items-center justify-center gap-2 rounded-md px-4 py-2 text-xs uppercase tracking-wider"
               >
                 <Unlink size={14} />
@@ -287,62 +312,51 @@ export default function ConsumerDashboard() {
             eyebrow="Decision Gate :: Layers 3-6"
             title="Honeypot Persona"
             actions={
-              <StatusPill tone={engineRunning ? "active" : "idle"} pulse={engineRunning}>
-                {engineRunning ? "Engine live" : "Engine idle"}
+              <StatusPill tone={offline || phase==="failed" ? "danger" : engineRunning ? "active" : "idle"} pulse={engineRunning}>
+                {offline ? "Offline" : stateLabel[phase]}
               </StatusPill>
             }
           >
+            <div aria-live="polite" className="mb-2 text-sm text-neon-bright">
+              {engineRunning ? "Active" : "Selected"} · {selectedPersona === "auto" ? "Auto" : selectedPersona}
+            </div>
             <p className="mb-3 text-xs text-ink-dim">
-              Pick the baseline character the agent falls back to before a detected
-              scam tactic dynamically reassigns a specialist persona.
+              Pick a persona for the next incoming message. Auto lets the engine choose based on the scam tactic.
             </p>
-
-            {engineStatusLoading ? (
-              <p className="text-xs text-ink-dim">Reading persona roster…</p>
-            ) : (
+            {engineStatusLoading ? <p className="text-xs text-ink-dim">Loading personas…</p> :
               <div className="mb-3 max-h-48 space-y-1.5 overflow-y-auto pr-1">
-                {personas.map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    disabled={engineRunning}
-                    onClick={() => setSelectedPersona(p.id)}
-                    className={`w-full rounded-md border px-3 py-2 text-left text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
-                      selectedPersona === p.id
-                        ? "border-neon-dim bg-neon-soft text-neon-bright"
-                        : "border-neon-dim/15 text-ink-dim hover:border-neon-dim/40"
-                    }`}
-                  >
-                    <span className="block font-display tracking-wide">{p.id}</span>
-                    <span className="block text-[11px] text-ink-dim">
-                      {p.occupation} (Age {p.age})
+                {[{id:"auto"}, ...personas].map(p => (
+                  <button key={p.id} type="button" aria-pressed={selectedPersona===p.id}
+                    disabled={offline || engineBusy || unlinkBusy || !(canStart || engineRunning)}
+                    onClick={() => choosePersona(p.id)}
+                    className={`flex w-full items-center justify-between rounded-md border px-3 py-2 text-left text-xs transition-colors disabled:opacity-50 ${
+                      selectedPersona===p.id ? "border-neon bg-neon-soft text-neon-bright" : "border-neon-dim/15 text-ink-dim hover:border-neon-dim/40"
+                    }`}>
+                    <span>
+                      <span className="block font-display tracking-wide">{p.id==="auto" ? "Auto" : p.id}</span>
+                      <span className="block text-[11px] text-ink-dim">{p.id==="auto" ? "Choose by tactic" : p.occupation+" (Age "+p.age+")"}</span>
                     </span>
+                    {selectedPersona===p.id && <CheckCircle2 size={16}/>}
                   </button>
                 ))}
-              </div>
-            )}
-
-            {engineError && <p className="mb-2 text-xs text-[#ffb3ba]">{engineError}</p>}
-
-            <button
-              type="button"
-              onClick={handleBootEngine}
-              disabled={engineBusy || engineRunning || !selectedPersona}
-              className="btn-primary flex w-full items-center justify-center gap-2 rounded-md px-4 py-2.5 text-xs uppercase tracking-wider"
-            >
-              <Radio size={14} />
-              {engineRunning
-                ? "Engine already deployed"
-                : engineBusy
-                ? "Deploying…"
-                : "Deploy honeypot engine"}
+              </div>}
+            {engineError && <p role="alert" className="mb-2 text-xs text-[#ffb3ba]">{engineError}</p>}
+            {offline && <p className="mb-2 text-xs text-warning">Status unavailable. Retrying…</p>}
+            {phase==="failed" && <p className="mb-2 text-xs text-warning">Listener disconnected. Check Telegram and retry Start.</p>}
+            {phase==="busy" && <p className="mb-2 text-xs text-warning">Another account is using the engine.</p>}
+            <button type="button" onClick={() => controlEngine(canStop ? engineApi.stop : () => engineApi.boot(selectedPersona))}
+              disabled={engineBusy || unlinkBusy || (!canStop && (!canStart || offline))}
+              className={`${canStop ? "btn-danger" : "btn-primary"} flex w-full items-center justify-center gap-2 rounded-md px-4 py-2.5 text-xs uppercase tracking-wider`}>
+              <Radio size={14}/>
+              {engineBusy ? "Updating…" : canStop ? "Stop engine" : phase==="stopping" ? "Stopping…" : "Start engine"}
             </button>
+            <p className="mt-2 text-xs text-ink-dim">Stopping keeps Telegram linked and your reports saved.</p>
           </GlassCard>
         )}
 
         <GlassCard eyebrow="Data Management" title="Wipe History">
           <p className="mb-3 text-xs text-ink-dim">
-            Permanently deletes your intercepted chats and all saved report versions. This cannot be undone.
+            Permanently deletes your intercepted chats, learning reviews and all saved report versions. This cannot be undone.
           </p>
           {!wipeConfirm ? (
             <button
@@ -419,18 +433,19 @@ export default function ConsumerDashboard() {
                   </div>
                   <div className="space-y-2">
                     {turns.map((t, idx) => (
-                      <div key={idx} className="flex items-start justify-between gap-3 text-sm">
+                      <div key={t.id ?? idx} className="flex items-start justify-between gap-3 text-sm [overflow-wrap:anywhere]">
                         <div>
                           <span
                             className={`mr-2 text-[11px] uppercase tracking-wider ${
                               t.sender?.toLowerCase() === "scammer" ? "text-[#ffb3ba]" : "text-neon-bright"
                             }`}
                           >
-                            {t.sender}
+                            {t.sender==="scammer" ? "Incoming" : t.sender}
                           </span>
                           <span className="text-ink">{t.message}</span>
+                          {t.id && t.sender==="scammer" && <MessageReview turn={t}/>}
                         </div>
-                        <ScamMeter value={t.scam_probability} />
+                        {t.scam_probability == null ? <span className="text-xs text-warning">Unscored</span> : <ScamMeter value={t.scam_probability} />}
                       </div>
                     ))}
                   </div>

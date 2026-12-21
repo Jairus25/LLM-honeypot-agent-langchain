@@ -1,0 +1,21 @@
+Windows update for the Learning edition with Tanglish and Short Replies
+
+1. In your existing Honeypot folder run docker compose down (never add -v).
+2. Merge the contents of this ZIP's Honeypot folder into the existing folder.
+   Replace matching files and copy new files and both new dashboard assets.
+3. Run docker compose up -d --build
+4. Open http://localhost:8080/panel and press Ctrl+F5. Sign in as a Consumer.
+
+Choose a persona and click Start engine. Wait for Live. Your chosen persona
+stays selected even if a different tactic is detected. Auto uses the original
+tactic selection with Margaret as the default. Click another persona while
+live to apply it to the next incoming message. A message already being
+processed may finish in the previous persona.
+
+Stop engine stops only the Telegram listener. Wait for Idle before restarting.
+A send already handed to Telegram cannot be recalled. Local work already
+in progress may finish. Telegram remains linked. Disconnect Telegram Session
+is a separate action that removes the saved session. Closing your browser
+does not stop the engine. Docker restarts leave the listener idle.
+
+Only one Consumer can run the listener at a time in this local edition.

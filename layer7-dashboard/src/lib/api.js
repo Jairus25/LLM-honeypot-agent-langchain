@@ -105,6 +105,8 @@ export const engineApi = {
   listPersonas: () => api.get("/personas"),
   boot: (persona) => api.post("/interception/boot-engine", { persona }),
   status: () => api.get("/interception/engine-status"),
+  stop: () => api.post("/interception/stop-engine"),
+  switchPersona: (persona) => api.put("/interception/persona", {persona}),
 };
 
 export const developerApi = {
