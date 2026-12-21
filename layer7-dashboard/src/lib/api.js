@@ -105,11 +105,14 @@ export const engineApi = {
   listPersonas: () => api.get("/personas"),
   boot: (persona) => api.post("/interception/boot-engine", { persona }),
   status: () => api.get("/interception/engine-status"),
+  stop: () => api.post("/interception/stop-engine"),
+  switchPersona: (persona) => api.put("/interception/persona", {persona}),
 };
 
 export const developerApi = {
   sandboxTurn: (persona, message, session_id) =>
-    api.post("/developer/sandbox_turn", { persona, message, session_id }),
+    // Local generation and the audit can take multiple minutes on CPU.
+    api.post("/developer/sandbox_turn", { persona, message, session_id }, { timeout: 300_000 }),
 };
 
 export const historyApi = {

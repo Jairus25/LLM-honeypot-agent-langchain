@@ -8,7 +8,6 @@ import asyncio
 import base64
 import json
 import jwt
-import glob
 
 from fastapi import FastAPI, HTTPException, Depends, status, Form
 from fastapi.middleware.cors import CORSMiddleware
@@ -186,6 +185,11 @@ def get_current_user_context(token: str = Depends(oauth2_scheme)):
     except jwt.InvalidTokenError:
         raise HTTPException(status_code=401, detail="Session signature invalid.")
 
+from report_archive import install_reports
+install_reports(app, get_current_user_context)
+from learning import install_learning
+install_learning(app, get_current_user_context)
+
 # --- API Endpoints ---
 
 @app.post("/api/v1/auth/register", tags=["Authentication"])
@@ -242,7 +246,9 @@ def update_credentials(payload: dict, current_user: dict = Depends(get_current_u
     return {"status": "success", "message": "Credential setting mutations anchored cleanly."}
 
 @app.post("/api/v1/interception/setup-link", tags=["Ingress Handshake"])
-async def setup_telegram_link(payload: SetupLinkPayload):
+async def setup_telegram_link(payload: SetupLinkPayload, user=Depends(get_current_user_context)):
+    if payload.username != user["username"]:
+        raise HTTPException(403, "Account mismatch")
     final_id = payload.api_id if payload.api_id != 0 else int(os.getenv("TELEGRAM_API_ID", 0))
     final_hash = payload.api_hash if payload.api_hash.strip() else os.getenv("TELEGRAM_API_HASH")
 
@@ -279,7 +285,9 @@ async def setup_telegram_link(payload: SetupLinkPayload):
     return {"status": "awaiting_verification", "message": "MTProto authorization handshake initiated."}
 
 @app.post("/api/v1/interception/verify-code", tags=["Ingress Handshake"])
-async def verify_telegram_code(payload: VerifyCodePayload):
+async def verify_telegram_code(payload: VerifyCodePayload, user=Depends(get_current_user_context)):
+    if payload.username != user["username"]:
+        raise HTTPException(403, "Account mismatch")
     cache = TELEGRAM_HANDSHAKE_CACHE.get(payload.username)
     if not cache:
         raise HTTPException(status_code=400, detail="Handshake context dropped or expired. Restart setup process.")
@@ -301,7 +309,7 @@ async def verify_telegram_code(payload: VerifyCodePayload):
     finally:
         await client.disconnect()
         
-    print(f"🟢 [DAEMON ACTIVATED]: Core wrapper authenticated code successfully: {payload.code}")
+    print("[Telegram] Verification successful")
     
     conn = get_db()
     cursor = conn.cursor()
@@ -329,44 +337,65 @@ def list_personas():
         for k, v in PERSONAS.items()
     ]
 
-@app.post("/api/v1/interception/boot-engine", tags=["Ingress Handshake"])
-def boot_engine(payload: BootEnginePayload, current_user: dict = Depends(get_current_user_context)):
-    conn = get_db()
-    cursor = conn.cursor()
-    cursor.execute("""
-        SELECT c.api_id, c.api_hash FROM user_telegram_configs c
-        JOIN web_users u ON u.id = c.user_id
-        WHERE u.username = ? AND c.is_active = 1
-    """, (current_user["username"],))
-    row = cursor.fetchone()
-    conn.close()
+from contextlib import closing
+from engine_control import engine, EngineBusy
 
-    if not row:
-        raise HTTPException(status_code=400, detail="No linked Telegram credentials on file for this account.")
 
+def engine_owner(user=Depends(get_current_user_context)):
+    with closing(get_db()) as db:
+        row = db.execute("SELECT id FROM web_users WHERE username=? AND role='user'",
+                         (user["username"],)).fetchone()
+    if not row or user["role"] != "user":
+        raise HTTPException(403, "Consumer account required")
+    return row["id"]
+
+
+@app.post("/api/v1/interception/boot-engine")
+def boot_engine(payload: BootEnginePayload, owner=Depends(engine_owner)):
+    from decision_gate.router import run_honeypot_system
+    with engine.lock, closing(get_db()) as db:
+        row = db.execute("""SELECT u.username, c.api_id, c.api_hash FROM user_telegram_configs c
+            JOIN web_users u ON u.id=c.user_id WHERE c.user_id=? AND c.is_active=1
+            ORDER BY c.id DESC LIMIT 1""", (owner,)).fetchone()
+        if not row:
+            raise HTTPException(400, "Link Telegram first.")
+        try:
+            return engine.start(owner, payload.persona, run_honeypot_system,
+                                api_id=row["api_id"], api_hash=decrypt_secret(row["api_hash"]),
+                                session_name=f"pending_{row['username']}")
+        except EngineBusy as exc:
+            raise HTTPException(409, str(exc))
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+
+
+@app.get("/api/v1/interception/engine-status")
+def engine_status(owner=Depends(engine_owner)):
+    return engine.status(owner)
+
+
+@app.post("/api/v1/interception/stop-engine")
+def stop_engine(owner=Depends(engine_owner)):
     try:
-        from decision_gate.router import start_engine
-        decrypted_hash = decrypt_secret(row["api_hash"])
-        target_session = f"pending_{current_user['username']}"
-        return start_engine(
-            persona=payload.persona, 
-            api_id=row["api_id"], 
-            api_hash=decrypted_hash, 
-            session_name=target_session
-        )
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Engine boot failed: {e}")
+        return engine.stop(owner)
+    except EngineBusy as exc:
+        raise HTTPException(409, str(exc))
 
-@app.get("/api/v1/interception/engine-status", tags=["Ingress Handshake"])
-def engine_status(current_user: dict = Depends(get_current_user_context)):
-    from decision_gate.router import is_engine_running
-    from layer4_agent.app.orchestrator.persona_manager import get_boot_selected_persona
-    return {"running": is_engine_running(), "persona": get_boot_selected_persona()}
+
+@app.put("/api/v1/interception/persona")
+def switch_persona(payload: BootEnginePayload, owner=Depends(engine_owner)):
+    try:
+        return engine.switch(owner, payload.persona)
+    except EngineBusy as exc:
+        raise HTTPException(409, str(exc))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
 
 @app.post("/api/v1/developer/sandbox_turn", tags=["Developer Simulation"])
 def execute_sandbox_simulation_turn(payload: SandboxTurnPayload):
+    if not payload.session_id.startswith("sandbox-"):
+        raise HTTPException(400, "Expected a sandbox session")
     existing_turns = get_conversation(payload.session_id)
     turns = (len(existing_turns) // 2) + 1
 
@@ -438,16 +467,21 @@ def list_captured_transcripts(username: str, current_user: dict = Depends(get_cu
     
     # Reads from conversation_turns directly
     cursor.execute("""
-        SELECT session_id, timestamp, sender, message, p_scam AS scam_probability, phone_number
-        FROM conversation_turns 
+        SELECT id, session_id, timestamp, sender, message, p_scam AS scam_probability, phone_number,
+               original_text, reviewed_language, verdict, detected_language
+        FROM conversation_turns
+        WHERE channel='telegram' AND session_id LIKE
+          ('tg:' || (SELECT id FROM web_users WHERE username=?) || ':%')
         ORDER BY id ASC
-    """)    
+    """, (current_user["username"],))    
         
     rows = cursor.fetchall()
     conn.close()
     
     return [
         {
+            "id": r["id"], "original_text": r["original_text"], "reviewed_language": r["reviewed_language"],
+            "verdict": r["verdict"], "detected_language": r["detected_language"],
             "session_id": r["session_id"], 
             "timestamp": r["timestamp"], 
             "sender": r["sender"], 
@@ -472,11 +506,9 @@ def wipe_evidence_locker(username: str, current_user: dict = Depends(get_current
             cursor.execute("DELETE FROM conversations WHERE username = 'developer_sandbox'")
             cursor.execute("DELETE FROM conversation_turns WHERE channel = 'sandbox'")
         else:
-            # Wipe everything from the database tables storing conversational evidence
-            cursor.execute("DELETE FROM conversation_turns")
-            cursor.execute("DELETE FROM conversation")
-            cursor.execute("DELETE FROM intelligence_reports")
-            cursor.execute("DELETE FROM conversations")
+            owner = cursor.execute("SELECT id FROM web_users WHERE username=?", (username,)).fetchone()
+            for table in ("conversation_turns", "conversation", "intelligence_reports", "report_versions"):
+                cursor.execute(f"DELETE FROM {table} WHERE session_id LIKE ?", (f"tg:{owner['id']}:%",))
         
         conn.commit()
     except Exception as e:
@@ -510,7 +542,14 @@ def get_telegram_session_status(current_user: dict = Depends(get_current_user_co
     return {"linked": False, "phone": None}
 
 @app.post("/api/v1/interception/unlink-telegram", tags=["Ingress Handshake"])
-async def unlink_telegram_session(current_user: dict = Depends(get_current_user_context)):
+def unlink_telegram_session(current_user: dict = Depends(get_current_user_context), owner=Depends(engine_owner)):
+    with engine.lock:
+        if engine.status(owner)["status"] in ("starting", "running", "stopping"):
+            raise HTTPException(409, "Stop the engine before unlinking Telegram.")
+        return unlink_stopped_session(current_user)
+
+
+def unlink_stopped_session(current_user):
     username = current_user["username"]
     
     # 1. Update database state
@@ -528,24 +567,11 @@ async def unlink_telegram_session(current_user: dict = Depends(get_current_user_
 
     # 3. Locate and delete session files on disk
     base_session_path = resolve_telethon_session_path(f"pending_{username}")
-    session_patterns = [
-        f"{base_session_path}.session",
-        f"{base_session_path}.session-journal",
-        f"{resolve_telethon_session_path(username)}.session",
-        f"{resolve_telethon_session_path(username)}.session-journal",
-        f"{resolve_telethon_session_path('honeypot_user')}.session",
-        f"{resolve_telethon_session_path('honeypot_user')}.session-journal"
-    ]
-
     deleted_files = []
-    for pattern in session_patterns:
-        for file_path in glob.glob(pattern):
-            try:
-                if os.path.exists(file_path):
-                    os.remove(file_path)
-                    deleted_files.append(file_path)
-            except Exception as e:
-                print(f"⚠️ [SESSION UNLINK] Failed to remove {file_path}: {e}")
+    for file_path in (base_session_path+".session", base_session_path+".session-journal"):
+        if os.path.exists(file_path):
+            os.remove(file_path)
+            deleted_files.append(file_path)
 
     return {
         "status": "unlinked",

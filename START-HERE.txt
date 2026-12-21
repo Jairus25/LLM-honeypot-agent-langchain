@@ -1,0 +1,159 @@
+WINDOWS UPDATE   |   Translation and reviewed learning
+
+For the existing Reports edition, stop Compose with docker compose down.
+Keep the volumes and a private backup. Copy the contents of the extracted
+Honeypot folder over your existing Honeypot folder, replacing matching files.
+For the small update ZIP, this merge is required. For the full ZIP, you can
+instead use a new folder. Use the same Docker Desktop context as before.
+
+Open PowerShell in the folder containing docker-compose.yml and run
+
+   docker compose up -d --build
+   docker compose exec layer7-api python test_translator.py
+
+The second command makes real local requests. Review the printed translations
+and return translations for meaning. They may take several minutes on CPU.
+Open http://localhost:8080/panel and press Ctrl+F5. Redeploy the engine only
+when ready for live replies. Use a consenting second account to test.
+
+LEARNING
+Consumer > Chat Logs > Review for learning on an incoming message.
+Confirm the original language and/or Scam or Legitimate and click Save review.
+Leave uncertain labels blank. Clear review removes that example. Reopen Chat
+Logs to refresh. Older turns without original text support verdicts only.
+
+This is account-specific instance-based learning. The current 500 most recent
+reviewed incoming turns by message ID supply training examples. The app
+rebuilds a character TF-IDF nearest-neighbor classifier on demand. It accepts
+exact matches of 4+ characters or close matches of 14+ characters (cosine
+similarity >= 0.82 for language and >= 0.90 for scam verdict). Conflicting
+matches abstain. A verdict contributes 40% to the adjusted score, with 60%
+from the base classifier. These are heuristics, not calibrated probabilities.
+Language feedback adjusts Latin-script detection. Native scripts are routed
+directly. Verdicts use the English-normalized message. A correction does not
+change older reports or guarantee a particular reply. The global models stay
+independent of unverified messages. No training labels are inferred from the
+old sender name "scammer". Wipe History also removes the review examples.
+The database now includes original incoming text. Protect the local volume.
+
+TRANSLATION
+Default translation runs locally on the existing Ollama qwen3:4b-instruct.
+English passes through. Supported native scripts are Tamil, Bengali and
+Devanagari (assumed Hindi). Latin-script mixed input uses the language model.
+Translation errors withhold automatic replies. Incoming translation failures
+are marked unscored in Chat Logs. Check docker compose logs --tail 80 layer7-api
+and docker compose exec ollama ollama list if the smoke test fails.
+
+Optional IndicTrans2 for native scripts uses trust_remote_code. Review the
+model repositories before enabling. Request access with your own account at
+https://huggingface.co/ai4bharat/indictrans2-indic-en-dist-200M
+https://huggingface.co/ai4bharat/indictrans2-en-indic-dist-200M
+After approval create a private .env next to docker-compose.yml containing
+TRANSLATION_BACKEND=indictrans2
+HF_TOKEN=your_approved_read_token
+Run docker compose up -d and repeat the translation check. Romanized input
+still uses Ollama. Keep .env and Docker environment output private. Remove
+both entries and run docker compose up -d to return to local translation.
+
+VALIDATION
+Startup trains the base models. Language metrics use grouped out-of-fold
+predictions with fresh vectorizers, followed by fitting all unique examples.
+language_probe.csv is a small handwritten smoke test outside the training set.
+Scam evaluation holds out a grouped fold before fitting and re-fits features
+and classifiers separately for each inner fold. The similarity grouping is
+approximate and does not guarantee independent data from real senders.
+Run python -m unittest discover -s tests after training for offline checks.
+
+WINDOWS UPGRADE   |   Consumer intelligence reports
+
+1. Start Docker Desktop in the same Windows account and Docker context.
+   In PowerShell inside your OLD Honeypot folder run
+
+   docker compose down
+
+   Never add -v. Keep the honeypot-laptop_local-data volume. If possible,
+   back it up privately via Docker Desktop before updating. It contains
+   account secrets and Telegram sessions as well as your database.
+
+2. Extract this entire ZIP to a NEW folder. Open the inner Honeypot folder
+   containing docker-compose.yml. Open PowerShell there and run
+
+   docker compose up -d --build
+
+   The Compose project name and volume names are unchanged. Existing model
+   downloads are reused. The Python classifiers train again on startup.
+
+3. Open http://localhost:8080/panel and press Ctrl+F5. Sign in using your
+   existing Consumer login. If you see an empty new installation, check
+   the Docker context and existing volume before registering a new user.
+
+4. In Intelligence Reports, choose an imported report and click Reanalyze.
+   This can take several minutes on CPU. The page refreshes automatically.
+   You do not need to deploy the Telegram engine for reanalysis. It uses
+   stored messages and saves a separate version. Old Layer 6 output existed
+   only in logs. Newly computed scores can differ from those earlier logs.
+
+   Old data lacked owners. On first startup the app imports numeric Telegram
+   sessions only for a single Consumer with an active Telegram configuration
+   and no other linked account. Ambiguous rows remain in the database, hidden.
+   The importer assumes this sole account owned the historic data. Do not use
+   this automatic migration for a volume previously shared by multiple people.
+
+5. For new live reports, deploy the engine again when ready for auto-replies.
+   The existing trigger requires at least three incoming messages in a session
+   and a decision score of 0.70 or more. Layer 5 is saved first. Layer 6 adds
+   its threat assessment. A timeout may yield rules-only results. Reanalyze
+   to retry. The dashboard distinguishes older results retained after a timeout.
+
+Storage and privacy
+   Every saved version stays in /data/honeypot_conversations.db in local-data.
+   Ordinary stops, restarts and image rebuilds preserve these records. Wipe
+   History removes your saved chats and reports. Volume deletion, Docker resets
+   or disk loss can destroy them. Keep private backups. JSON and Print / PDF
+   export the selected report only. Common identifiers are masked but free
+   text may still contain personal information. Treat these files as sensitive.
+   Raw conversations remain in the local database. Review AI output manually.
+
+Windows laptop edition • Dashboard and text agent
+Based on Jairus25/LLM-honeypot-agent-langchain commit 407eef1
+
+1. Start Docker Desktop in Linux container mode. Use an approved installation.
+   You need an internet connection for the first run. The two Qwen models
+   total about 7.7 GB, plus Docker images and translation data. Reserve at
+   least 25 GB of free disk space as a practical starting point.
+2. Extract the whole ZIP. Open the folder containing docker-compose.yml.
+   Click the File Explorer address bar, type powershell and press Enter.
+3. Run this command and wait for it to finish.
+
+   docker compose up --build -d
+
+4. Open http://127.0.0.1:8080 in your browser. Register a Developer account
+   to try simulated messages without linking Telegram. The API documentation
+   is at http://127.0.0.1:8000/docs. Use test data only.
+
+This laptop edition uses Docker for Python, Nginx, and Ollama. It runs on CPU,
+so replies may be slow. It prepares qwen3:4b-instruct and qwen3:8b, trains
+the two classifiers and creates private keys locally. The models container
+is a setup task. Exited (0) for that service is expected. No .env is needed.
+Optional voice services are excluded. Leave live Telegram disconnected for
+local testing. Linking an account and deploying enables automatic replies.
+
+Useful PowerShell commands in the same folder
+
+   docker compose ps -a
+   docker compose logs --tail=60 models layer7-api
+   docker compose exec layer7-api python test_language.py
+   docker compose down
+   docker compose up -d
+
+Use down to stop and up -d to restart. Keep the Docker volumes. Removing
+volumes deletes stored data, credentials, encryption keys and cached models.
+Do not share credentials, chat logs, session files or the local-data volume.
+If a build fails, check Docker Desktop is running and has enough disk space.
+If an organization policy blocks a component, contact your administrator.
+
+This ZIP uses its own Compose and API image configuration. Follow this file
+for startup in place of the upstream manual setup in README.md.
+
+The dashboard is prebuilt from the included frontend source. If you edit it,
+rebuild with npm and replace docker/frontend/dashboard with the dist contents.

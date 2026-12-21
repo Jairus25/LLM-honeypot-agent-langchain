@@ -73,6 +73,10 @@ def initialize_db():
         )
     """)
 
+    for column in ("original_text", "reviewed_language", "verdict", "detected_language"):
+        if not _column_exists(cursor,"conversation_turns",column):
+            cursor.execute(f"ALTER TABLE conversation_turns ADD COLUMN {column} TEXT")
+
     if not _column_exists(cursor, "conversation_turns", "phone_number"):
         cursor.execute("ALTER TABLE conversation_turns ADD COLUMN phone_number TEXT")
         print("[SQLite]: Migrated conversation_turns -> added phone_number column.")
@@ -114,14 +118,15 @@ def upsert_conversation(session_id: str, phone_number: str = None, channel: str 
 
 
 def save_turn(session_id: str, turn_number: int, sender: str, message: str,
-              p_scam: float = 0.0, channel: str = "telegram", phone_number: str = None):
+              p_scam: float = 0.0, channel: str = "telegram", phone_number: str = None,
+              original_text=None, detected_language=None):
     conn = get_connection()
     cursor = conn.cursor()
     cursor.execute("""
         INSERT INTO conversation_turns 
-        (session_id, turn_number, sender, message, timestamp, p_scam, channel, phone_number)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    """, (session_id, turn_number, sender, message, datetime.now().isoformat(), p_scam, channel, phone_number))
+        (session_id, turn_number, sender, message, timestamp, p_scam, channel, phone_number, original_text, detected_language)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """, (session_id, turn_number, sender, message, datetime.now().isoformat(), p_scam, channel, phone_number, original_text, detected_language))
     conn.commit()
     conn.close()
 
@@ -140,14 +145,11 @@ def get_conversation(session_id: str) -> list:
 
 
 def save_report(session_id: str, report: dict):
-    conn = get_connection()
-    cursor = conn.cursor()
-    cursor.execute("""
-        INSERT OR REPLACE INTO intelligence_reports (session_id, report_json, created_at)
-        VALUES (?, ?, ?)
-    """, (session_id, json.dumps(report), datetime.now().isoformat()))
-    conn.commit()
-    conn.close()
+    from report_archive import begin, transaction
+    with transaction() as db:
+        db.execute("""INSERT OR REPLACE INTO intelligence_reports (session_id, report_json, created_at)
+                    VALUES (?, ?, ?)""", (session_id, json.dumps(report), datetime.now().isoformat()))
+        return begin(db, report, "live")
 
 
 def get_report(session_id: str) -> dict:

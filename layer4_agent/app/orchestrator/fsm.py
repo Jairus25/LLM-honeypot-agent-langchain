@@ -27,7 +27,9 @@ def active_honeypot_node(state: HoneypotGraphState):
 
     agent_response_text = agent_core.run_query(
         initial_prompt=last_human_message,
-        system_instruction_override=f"{dynamic_instruction}\n\nCRITICAL: YOU ARE {persona_name.upper()}. DO NOT ACT AS AN AI ASSISTANT. STALL THE SCAMMER.",
+        system_instruction_override=f"{dynamic_instruction}\n\nCRITICAL: YOU ARE {persona_name.upper()}. DO NOT ACT AS AN AI ASSISTANT. STALL THE SCAMMER. "
+            "Write one casual English chat sentence, ideally 5 to 10 words, at most 14. "
+            "Focus on the latest message. Skip backstory, family anecdotes and long explanations.",
         max_turns=3 
     )
 

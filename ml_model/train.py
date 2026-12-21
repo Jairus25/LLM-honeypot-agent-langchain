@@ -39,7 +39,7 @@ matplotlib.use("Agg")  # headless backend
 import matplotlib.pyplot as plt
 import pandas as pd
 import seaborn as sns
-from sklearn.model_selection import train_test_split
+
 
 # ── Path setup so imports work whether run from root or ml_model/ ──────────────
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -166,13 +166,17 @@ def main():
     dist_path = os.path.join(REPORTS_DIR, "dataset_distribution.png")
     _plot_label_distribution(df, dist_path)
 
+    from ml_model.validation import splits
+    df = df.dropna(subset=["text","label"]).drop_duplicates(["text","label"]).sort_values("text")
+    if df.text.duplicated().any():
+        raise ValueError("Conflicting scam labels")
     texts = df["text"].tolist()
     labels = df["label"].tolist()
 
     # ── Train / test split ────────────────────────────────────────────────────
-    X_train, X_test, y_train, y_test = train_test_split(
-        texts, labels, test_size=0.25, stratify=labels, random_state=42
-    )
+    train, test = next(splits(texts, labels, 4))
+    X_train, X_test = df.text.iloc[train].tolist(), df.text.iloc[test].tolist()
+    y_train, y_test = df.label.iloc[train].tolist(), df.label.iloc[test].tolist()
 
     # ── Fit ───────────────────────────────────────────────────────────────────
     detector = ScamDetector(threshold=args.threshold)

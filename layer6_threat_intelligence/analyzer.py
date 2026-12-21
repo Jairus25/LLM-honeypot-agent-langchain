@@ -2,7 +2,7 @@
 
 import json
 import os
-import requests
+from local_intelligence import generate
 
 from layer4_agent.app.memory.sqlite_store import (
     get_conversation,
@@ -42,20 +42,22 @@ def find_related_sessions(report):
         + entities.get("account_numbers", [])
     )
 
-    cursor.execute("""
-        SELECT session_id, report_json
-        FROM intelligence_reports
-    """)
+    key = str(report["session_id"])
+    prefix = key.rpartition(":")[0] + ":%" if key.startswith("tg:") else ":%"
+    cursor.execute("""SELECT session_id, report_json FROM intelligence_reports
+                      WHERE session_id LIKE ? AND session_id != ?""", (prefix, key))
 
     rows = cursor.fetchall()
 
     for row in rows:
 
-        report_text = row["report_json"]
+        other = json.loads(row["report_json"]).get("entities", {})
+        indicators = {item for field in ("upi_ids", "phone_numbers", "urls", "account_numbers")
+                      for item in other.get(field, [])}
 
         for artifact in search_items:
 
-            if artifact and artifact in report_text:
+            if artifact and artifact in indicators:
                 linked_sessions.add(row["session_id"])
                 shared_artifacts.append(artifact)
 
@@ -98,11 +100,7 @@ def build_behavior_profile(conversation):
 
         sender = turn["sender"].lower()
 
-        if sender not in [
-            "agent",
-            "honeypot",
-            "margaret"
-        ]:
+        if sender == "scammer":
             scammer_messages.append(turn)
 
     total = max(1, len(scammer_messages))
@@ -179,30 +177,7 @@ Report:
 
     try:
 
-        response = requests.post(
-
-            OLLAMA_URL,
-
-            json={
-                "model": OLLAMA_MODEL,
-                "prompt": prompt,
-                "stream": False
-            },
-
-            timeout=60
-
-        )
-
-        raw = response.json()["response"]
-
-        cleaned = (
-            raw
-            .replace("```json", "")
-            .replace("```", "")
-            .strip()
-        )
-
-        return json.loads(cleaned)
+        return generate(OLLAMA_URL, OLLAMA_MODEL, prompt, 6)
 
     except Exception as e:
 
@@ -211,8 +186,8 @@ Report:
         )
 
         return {
-            "summary":
-            "Rule-based analysis only.",
+            "fallback": True,
+            "summary": "Rule-based analysis only.",
 
             "recommendation":
             "Manual analyst review recommended."
@@ -258,17 +233,15 @@ def calculate_threat_score(
 # Main Layer 6 Pipeline
 # ==========================================================
 
-def run_layer6(session_id):
+def run_layer6(session_id, report=None):
 
-    report = get_report(session_id)
+    report = report or get_report(session_id)
 
     if not report:
 
         return None
 
-    conversation = get_conversation(
-        session_id
-    )
+    conversation = report.get("raw_conversation") or get_conversation(session_id)
 
     campaign = find_related_sessions(
         report
@@ -324,4 +297,4 @@ def run_layer6(session_id):
 
     )
 
-    return final_report.dict()
+    return {**final_report.dict(), "analysis_mode": "rules" if llm.get("fallback") else "ai"}

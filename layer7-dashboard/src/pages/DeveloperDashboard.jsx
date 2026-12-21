@@ -76,7 +76,10 @@ export default function DeveloperDashboard() {
         },
       ]);
     } catch (err) {
-      setError(err?.response?.data?.detail || "Sandbox turn failed — check Layer 4 orchestrator logs.");
+      const timedOut = ["ECONNABORTED", "ETIMEDOUT"].includes(err?.code) || err?.response?.status === 504;
+      setError(timedOut
+        ? "The sandbox timed out. The agent may still be working. Check the API logs before resending."
+        : err?.response?.data?.detail || "Sandbox turn failed. Check the layer7-api logs.");
     } finally {
       setBusy(false);
     }
@@ -175,7 +178,7 @@ export default function DeveloperDashboard() {
             className="btn-primary flex items-center gap-2 rounded-md px-4 py-2 text-xs uppercase tracking-wider"
           >
             <Send size={14} />
-            {busy ? "…" : "Send"}
+            {busy ? "Waiting…" : "Send"}
           </button>
         </form>
       </GlassCard>

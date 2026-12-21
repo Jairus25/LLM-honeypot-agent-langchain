@@ -1,5 +1,5 @@
 Scam Detection Model — Training Report
-Generated: 2026-08-01 09:40:54
+Generated: 2026-12-21 05:55:53
 ============================================================
 
 Dataset size : 224 rows
@@ -9,16 +9,16 @@ Train / Test : 168 / 56
 Threshold    : 0.5
 
 Cross-validation (5-fold)
-  Mean F1-macro: 0.8804
-  Std  F1-macro: 0.0317
-  Per-fold     : [0.8235294117647058, 0.9116883116883117, 0.8819444444444444, 0.9087557603686636, 0.8759398496240601]
+  Mean F1-macro: 0.8394
+  Std  F1-macro: 0.1183
+  Per-fold     : [0.8819, 0.8485, 0.8787, 0.6173, 0.9706]
 
 Test-set metrics
-  ROC-AUC   : 0.9808
-  F1 (macro): 0.91
+  ROC-AUC   : 0.9677
+  F1 (macro): 0.9093
 
 Classification report:
-  Legitimate: precision=0.9200 recall=0.8846 f1=0.9020
-  Scam: precision=0.9032 recall=0.9333 f1=0.9180
-  macro avg: precision=0.9116 recall=0.9090 f1=0.9100
-  weighted avg: precision=0.9110 recall=0.9107 f1=0.9106
+  Legitimate: precision=0.9167 recall=0.8800 f1=0.8980
+  Scam: precision=0.9062 recall=0.9355 f1=0.9206
+  macro avg: precision=0.9115 recall=0.9077 f1=0.9093
+  weighted avg: precision=0.9109 recall=0.9107 f1=0.9105

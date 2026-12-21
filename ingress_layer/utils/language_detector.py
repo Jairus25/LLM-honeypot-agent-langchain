@@ -21,6 +21,12 @@ LANGUAGE_MAP = {
 
 def detect_language(text):
 
+    from .translator import LANGS
+    import re
+    counts = {tag:len(re.findall(pattern,text)) for tag,(_,pattern) in LANGS.items()}
+    native = max(counts,key=counts.get)
+    if counts[native]:
+        return {"prediction":native, "script_tag":native}
     prediction = MODEL.predict([text])[0]
 
     return {

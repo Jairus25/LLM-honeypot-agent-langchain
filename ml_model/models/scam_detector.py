@@ -28,7 +28,7 @@ from sklearn.metrics import (
     f1_score,
     roc_auc_score,
 )
-from sklearn.model_selection import StratifiedKFold, cross_val_score
+
 from sklearn.preprocessing import StandardScaler
 from sklearn.svm import LinearSVC
 from sklearn.calibration import CalibratedClassifierCV
@@ -71,7 +71,7 @@ class ScamDetector:
         lr = LogisticRegression(C=1.0, max_iter=1000, class_weight="balanced", solver="lbfgs")
         rf = RandomForestClassifier(n_estimators=200, max_depth=10, class_weight="balanced",
                                     random_state=42, n_jobs=-1)
-        svm = LinearSVC(C=0.5, class_weight="balanced", max_iter=2000)
+        svm = LinearSVC(random_state=42, C=0.5, class_weight="balanced", max_iter=2000)
         svm_cal = CalibratedClassifierCV(svm, cv=3, method="sigmoid")
 
         self.classifier = VotingClassifier(
@@ -119,10 +119,14 @@ class ScamDetector:
 
     def cross_validate(self, texts: list[str], labels: list[int], cv: int = 5) -> dict[str, Any]:
         print(f"[ScamDetector] Running {cv}-fold cross-validation …")
-        X = self._build_features(texts, fit=True)
-        y = np.array(labels)
-        skf = StratifiedKFold(n_splits=cv, shuffle=True, random_state=42)
-        scores = cross_val_score(self.classifier, X, y, cv=skf, scoring="f1_macro", n_jobs=-1)
+        from ml_model.validation import splits
+        scores = []
+        for train, test in splits(texts, labels, cv):
+            local = ScamDetector(threshold=self.threshold)
+            local.fit([texts[i] for i in train], [labels[i] for i in train])
+            metrics = local.evaluate([texts[i] for i in test], [labels[i] for i in test])
+            scores.append(metrics["f1_macro"])
+        scores = np.array(scores)
         return {
             "mean_f1_macro": round(scores.mean(), 4),
             "std_f1_macro": round(scores.std(), 4),

@@ -2,7 +2,7 @@
 import os
 import re
 import json
-import requests
+from local_intelligence import generate
 from datetime import datetime
 from typing import List
 
@@ -170,19 +170,12 @@ Return ONLY valid JSON. No explanation, no markdown.
 """
 
     try:
-        response = requests.post(OLLAMA_URL, json={
-            "model": OLLAMA_MODEL,
-            "prompt": prompt,
-            "stream": False
-        }, timeout=60)
-
-        raw = response.json().get("response", "{}")
-        clean = raw.strip().replace("```json", "").replace("```", "")
-        return json.loads(clean)
+        return generate(OLLAMA_URL, OLLAMA_MODEL, prompt, 5)
 
     except Exception as e:
         print(f"[Extractor]: Ollama call failed -> {e}")
         return {
+            "fallback": True,
             "scam_type": "unknown",
             "confidence_note": "LLM unavailable — rule-based extraction only",
             "missed_entities": [],
@@ -210,7 +203,7 @@ def run_extraction(session_id: str, final_p_scam: float) -> dict:
     all_tactics = list(set(tactics + llm_data.get("additional_tactics", [])))
 
     agent_turns = [t["sender"] for t in conversation if is_agent_message(t["sender"])]
-    used_persona = agent_turns[0] if agent_turns else "Margaret"
+    used_persona = agent_turns[-1] if agent_turns else "Margaret"
 
     report = IntelligenceReport(
         session_id=session_id,
@@ -232,7 +225,8 @@ def run_extraction(session_id: str, final_p_scam: float) -> dict:
     report_dict["scam_type"]       = llm_data.get("scam_type", "unknown")
     report_dict["confidence_note"] = llm_data.get("confidence_note", "")
 
-    save_report(session_id, report_dict)
+    report_dict["analysis_mode"] = "rules" if llm_data.get("fallback") else "ai"
+    report_dict["_version"] = save_report(session_id, report_dict)
     print(f"[Layer 5]: Extraction complete. Report saved for session {session_id}")
 
     return report_dict
