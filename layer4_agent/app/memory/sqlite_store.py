@@ -1,4 +1,5 @@
 # layer4_agent/app/memory/sqlite_store.py
+from contextlib import closing
 import sqlite3
 import json
 import os
@@ -117,6 +118,25 @@ def upsert_conversation(session_id: str, phone_number: str = None, channel: str 
     conn.close()
 
 
+def record_incoming(session_id, text, phone):
+    """Record the original before translation or model inference can fail."""
+    with closing(get_connection()) as db, db:
+        return db.execute("""
+            INSERT INTO conversation_turns
+            (session_id, turn_number, sender, message, timestamp, p_scam, channel, phone_number, original_text)
+            SELECT ?, COALESCE(MAX(turn_number),0)+1, 'scammer', ?, ?, NULL, 'telegram', ?, ?
+            FROM conversation_turns WHERE session_id=?
+        """, (session_id, text, datetime.now().isoformat(), phone, text, session_id)).lastrowid
+
+
+def update_incoming(session_id, turn_id, text, language, score=None):
+    with closing(get_connection()) as db, db:
+        return db.execute("""
+            UPDATE conversation_turns SET message=?, detected_language=?, p_scam=?
+            WHERE id=? AND session_id=? AND channel='telegram' AND sender='scammer'
+        """, (text, language, score, turn_id, session_id)).rowcount
+
+
 def save_turn(session_id: str, turn_number: int, sender: str, message: str,
               p_scam: float = 0.0, channel: str = "telegram", phone_number: str = None,
               original_text=None, detected_language=None):
@@ -136,8 +156,9 @@ def get_conversation(session_id: str) -> list:
     cursor = conn.cursor()
     cursor.execute("""
         SELECT * FROM conversation_turns 
-        WHERE session_id = ? 
-        ORDER BY turn_number ASC
+        WHERE session_id = ?
+          AND (sender = 'scammer' OR message NOT LIKE '[Ingress Log]:%')
+        ORDER BY turn_number ASC, id ASC
     """, (session_id,))
     rows = [dict(row) for row in cursor.fetchall()]
     conn.close()
