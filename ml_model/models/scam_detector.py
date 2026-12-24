@@ -18,7 +18,7 @@ if sys.stdout.encoding and sys.stdout.encoding.lower() != 'utf-8':
 import joblib
 import numpy as np
 import pandas as pd
-from scipy.sparse import issparse
+from scipy.sparse import csr_matrix, hstack
 from sklearn.ensemble import RandomForestClassifier, VotingClassifier
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
@@ -43,12 +43,15 @@ for p in (ROOT_DIR, ML_MODEL_DIR):
         sys.path.insert(0, p)
 
 try:
-    from ml_model.nlp.preprocessor import FeatureExtractor, lemmatise
+    from ml_model.nlp.preprocessor import FeatureExtractor
 except ModuleNotFoundError:
     try:
-        from ..nlp.preprocessor import FeatureExtractor, lemmatise
+        from ..nlp.preprocessor import FeatureExtractor
     except (ImportError, ValueError):
-        from nlp.preprocessor import FeatureExtractor, lemmatise
+        from nlp.preprocessor import FeatureExtractor
+
+from ml_model.chat_text import normalize
+from decision_gate.scoring import direct_secret_request
 
 warnings.filterwarnings("ignore")
 
@@ -65,10 +68,12 @@ class ScamDetector:
             sublinear_tf=True,
             min_df=1,
         )
+        self.chars = TfidfVectorizer(analyzer="char_wb", ngram_range=(3, 5),
+                                     sublinear_tf=True, max_features=25000)
         self.extractor = FeatureExtractor()
         self.scaler = StandardScaler()
 
-        lr = LogisticRegression(C=1.0, max_iter=1000, class_weight="balanced", solver="lbfgs")
+        lr = LogisticRegression(C=3.0, max_iter=1000, class_weight="balanced", solver="liblinear", random_state=42)
         rf = RandomForestClassifier(n_estimators=200, max_depth=10, class_weight="balanced",
                                     random_state=42, n_jobs=-1)
         svm = LinearSVC(random_state=42, C=0.5, class_weight="balanced", max_iter=2000)
@@ -77,19 +82,22 @@ class ScamDetector:
         self.classifier = VotingClassifier(
             estimators=[("lr", lr), ("rf", rf), ("svm", svm_cal)],
             voting="soft",
-            weights=[0.4, 0.4, 0.2],
+            weights=[0.45, 0.15, 0.40],
         )
         self._is_fitted = False
 
-    def _build_features(self, texts: list[str], fit: bool = False) -> np.ndarray:
-        lemmatised = [lemmatise(t) for t in texts]
-        tfidf_mat = self.tfidf.fit_transform(lemmatised) if fit else self.tfidf.transform(lemmatised)
+    def _build_features(self, texts: list[str], fit: bool = False) -> csr_matrix:
+        # Preserve negations, informal spellings and code-switches lost by English lemmatization.
+        words = [normalize(t) for t in texts]
+        tfidf_mat = self.tfidf.fit_transform(words) if fit else self.tfidf.transform(words)
+        chars = self.chars.fit_transform(words) if fit else self.chars.transform(words)
         eng_mat = self.extractor.batch_extract(texts)
         eng_mat = self.scaler.fit_transform(eng_mat) if fit else self.scaler.transform(eng_mat)
 
-        if issparse(tfidf_mat):
-            return np.hstack([tfidf_mat.toarray(), eng_mat])
-        return np.hstack([tfidf_mat, eng_mat])
+        # A learned feature distinguishes a request from a mere mention of a PIN.
+        requests = np.array([[float(direct_secret_request(t))] for t in texts])
+        return hstack([tfidf_mat, chars * 1.6, np.clip(eng_mat, -3, 3) * .18, requests],
+                      format="csr")
 
     def fit(self, texts: list[str], labels: list[int]) -> "ScamDetector":
         print("[ScamDetector] Building feature matrix …")
@@ -121,7 +129,7 @@ class ScamDetector:
         print(f"[ScamDetector] Running {cv}-fold cross-validation …")
         from ml_model.validation import splits
         scores = []
-        for train, test in splits(texts, labels, cv):
+        for train, test in splits(texts, labels, cv, normalizer=normalize):
             local = ScamDetector(threshold=self.threshold)
             local.fit([texts[i] for i in train], [labels[i] for i in train])
             metrics = local.evaluate([texts[i] for i in test], [labels[i] for i in test])
@@ -140,7 +148,7 @@ class ScamDetector:
         proba = self.classifier.predict_proba(X)[0, 1]
         label = "Scam" if proba >= self.threshold else "Legitimate"
         risk = "HIGH" if proba >= 0.8 else ("MEDIUM" if proba >= 0.5 else "LOW")
-        top_tokens = self._top_tfidf_tokens(lemmatise(text), n=5)
+        top_tokens = self._top_tfidf_tokens(normalize(text), n=5)
 
         return {
             "label": label,
@@ -150,8 +158,8 @@ class ScamDetector:
             "tfidf_top_tokens": top_tokens,
         }
 
-    def _top_tfidf_tokens(self, lemmatised: str, n: int = 5) -> list[str]:
-        tfidf_vec = self.tfidf.transform([lemmatised])
+    def _top_tfidf_tokens(self, normalized: str, n: int = 5) -> list[str]:
+        tfidf_vec = self.tfidf.transform([normalized])
         feature_names = np.array(self.tfidf.get_feature_names_out())
         row = tfidf_vec.toarray()[0]
         top_idx = row.argsort()[-n:][::-1]

@@ -132,6 +132,23 @@ class TelegramHistory(unittest.IsolatedAsyncioTestCase):
                 release.set()
                 await first
 
+    async def test_tanglish_scoring(self):
+        self.event.raw_text = "naalaiku class irukka"
+        def signals(text):
+            return dict(scam_probability=.2 if text == self.event.raw_text else .4,
+                        manipulation_strategy="neutral")
+        with patch.object(self.ingress, "detect_language", return_value={
+                "prediction": "tanglish", "script_tag": "tam_Taml"}), \
+             patch.object(self.ingress, "run_layer2_engine", side_effect=signals), \
+             patch.object(self.ingress, "translate_to_english", side_effect=["Class tomorrow?", TimeoutError()]):
+            await self.handler(self.event)
+            await self.handler(self.event)
+        first, second = self.history()
+        self.assertAlmostEqual(first["scam_probability"], .27)
+        self.assertAlmostEqual(second["scam_probability"], .2)
+        self.assertIn("translation failed", second["detected_language"])
+        self.event.reply.assert_not_awaited()
+
     async def test_failed_processing_preserves_original(self):
         with patch.object(self.ingress, "translate_to_english", side_effect=TimeoutError):
             await self.handler(self.event)

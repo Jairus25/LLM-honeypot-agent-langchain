@@ -20,7 +20,7 @@ from ingress_layer.utils.translator import translate_to_english, local_english_t
 from ingress_layer.utils.language_detector import detect_language, LANGUAGE_MAP
 from layer4_agent.app.memory.sqlite_store import record_incoming, update_incoming
 from decision_gate.scoring import direct_secret_request
-from learning import examples, nearest, adapt
+from learning import examples, nearest, adapt, rescore
 
 
 # ─── MTPROTO INTERCEPTION LOGIC ──────────────────────────────────────────────
@@ -91,6 +91,7 @@ def start_telegram_ingress_node(api_id: int, api_hash: str, layer3_router_func, 
         session = SESSION_TELEMETRY[scammer_id]
 
         prediction = "unknown"
+        rows = []
         # 1. PERIMETER TRANSLATION: Detect and Normalize text to English
         try:
             language_info = detect_language(raw_text)
@@ -103,7 +104,15 @@ def start_telegram_ingress_node(api_id: int, api_hash: str, layer3_router_func, 
                                        await asyncio.to_thread(translate_to_english,raw_text,script))
         except Exception as e:
             print(f"[Layer 1] Normalization failed. Reply withheld. {e}")
-            update_incoming(session_id, turn_id, raw_text, f"{prediction} (translation failed, no reply)")
+            score = None
+            if prediction == "tanglish" and active():
+                try:
+                    async with scoring_lock:
+                        raw = await asyncio.to_thread(run_layer2_engine, raw_text)
+                    score = (await asyncio.to_thread(adapt, raw, rows, raw_text))["scam_probability"]
+                except Exception as exc:
+                    print(f"[Layer 2] Original scoring failed ({type(exc).__name__})")
+            update_incoming(session_id, turn_id, raw_text, f"{prediction} (translation failed, no reply)", score)
             return
 
         if not active():
@@ -111,7 +120,11 @@ def start_telegram_ingress_node(api_id: int, api_hash: str, layer3_router_func, 
         try:
             async with scoring_lock:
                 signals = await asyncio.to_thread(run_layer2_engine, normalized_english_text)
-            ml_signals = adapt(signals, rows, normalized_english_text)
+                if prediction == "tanglish" and normalized_english_text != raw_text:
+                    raw = await asyncio.to_thread(run_layer2_engine, raw_text)
+                    signals = rescore(signals, .65 * raw["scam_probability"] +
+                                      .35 * signals["scam_probability"])
+            ml_signals = await asyncio.to_thread(adapt, signals, rows, normalized_english_text, raw_text)
             if not active():
                 return
         except Exception as exc:

@@ -281,9 +281,13 @@ def build_dataset(extra_noise: float = 0.0) -> pd.DataFrame:
         If > 0, randomly flip this fraction of labels to simulate noisy data.
     """
     all_data = SCAM_MESSAGES + LEGITIMATE_MESSAGES
-    random.shuffle(all_data)
+    random.Random(42).shuffle(all_data)
 
     df = pd.DataFrame(all_data, columns=["text", "label", "sentiment_label"])
+
+    from pathlib import Path
+    chat = pd.read_csv(Path(__file__).resolve().parents[1] / "datasets" / "chat_training.csv")
+    df = pd.concat([df, chat], ignore_index=True)
 
     if extra_noise > 0:
         n_flip = int(len(df) * extra_noise)

@@ -167,6 +167,7 @@ def main():
     _plot_label_distribution(df, dist_path)
 
     from ml_model.validation import splits
+    from ml_model.chat_text import normalize
     df = df.dropna(subset=["text","label"]).drop_duplicates(["text","label"]).sort_values("text")
     if df.text.duplicated().any():
         raise ValueError("Conflicting scam labels")
@@ -174,7 +175,7 @@ def main():
     labels = df["label"].tolist()
 
     # ── Train / test split ────────────────────────────────────────────────────
-    train, test = next(splits(texts, labels, 4))
+    train, test = next(splits(texts, labels, 4, normalizer=normalize))
     X_train, X_test = df.text.iloc[train].tolist(), df.text.iloc[test].tolist()
     y_train, y_test = df.label.iloc[train].tolist(), df.label.iloc[test].tolist()
 
@@ -213,6 +214,8 @@ def main():
 
     # ── Save model ────────────────────────────────────────────────────────────
     model_save_path = os.path.join(MODELS_DIR, "scam_detector.joblib")
+    # Validation has finished. Deploy a fresh fit using every labeled training example.
+    detector.fit(texts, labels)
     detector.save(model_save_path)
 
     # ── Write text report ─────────────────────────────────────────────────────

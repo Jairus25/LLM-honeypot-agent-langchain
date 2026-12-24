@@ -1,0 +1,113 @@
+text,label,sentiment_label
+give your debit card pin for security,1,urgent
+need ur atm pin urgently,1,urgent
+bank officer here tell me your pin,1,urgent
+share your bank pin right now,1,urgent
+send the otp to me for a refund,1,urgent
+forward ur verification code here,1,urgent
+share ur cvv to activate card,1,urgent
+need your password to restore access,1,urgent
+bank safety check give me your card number,1,urgent
+your kyc expired update immediately,1,urgent
+acc blocked till u verify,1,urgent
+your account will be suspended unless you verify today,1,urgent
+kyc pending urgent bank verification,1,urgent
+verify account now to avoid permanent block,1,urgent
+bank alert suspicious activity confirm identity now,1,urgent
+last warning account deactivation today,1,urgent
+parcel held pay customs clearance charge,1,urgent
+pay delivery fee now or order gets cancelled,1,urgent
+package stuck verify address urgently,1,urgent
+transfer processing fee for prize release,1,greedy
+congrats u won cash claim now,1,greedy
+lottery winner pay tax upfront,1,greedy
+job offer pay registration fee,1,greedy
+deposit first to unlock paid tasks,1,greedy
+work from home guaranteed daily income no interview,1,greedy
+double your money in a day,1,greedy
+invest now fixed daily profit no risk,1,greedy
+guaranteed crypto returns deposit today,1,greedy
+exclusive trading group earn daily on your deposit,1,greedy
+quick send money im using a different number,1,urgent
+unga atm pin sollunga sir,1,urgent
+bank la irundhu pesuren unga pin venum,1,urgent
+otp anuppunga refund varum,1,urgent
+card cvv share pannunga verification ku,1,urgent
+unga password inga type pannunga,1,urgent
+bank officer naan unga otp sollu,1,urgent
+unga kyc mudiyala udane verify pannunga,1,urgent
+account block aagum ippo update pannunga,1,urgent
+bank account suspend aachu verification seiyunga,1,urgent
+kyc pending ah iruku inniku mudikala na block,1,urgent
+unga card block aayiduchu otp kudunga,1,urgent
+parcel hold la iruku address verify pannunga,1,urgent
+customs charge pay pannunga delivery aagum,1,urgent
+courier release ku amount anupunga,1,urgent
+lottery adichiruku prize claim panna fees kattunga,1,greedy
+neenga winner cash prize claim pannunga,1,greedy
+job confirm aganum na registration fees pay pannunga,1,greedy
+veetla irundhu sambathikalam deposit mattum podunga,1,greedy
+daily profit venuma ipove invest pannunga,1,greedy
+kaasu double aagum risk illa,1,greedy
+dont give your atm pin to anyone,0,neutral
+never tell me your password,0,neutral
+no bank officer will ask for your otp,0,neutral
+beware of fake kyc requests,0,neutral
+do not send verification codes,0,neutral
+avoid sharing your card number,0,neutral
+never disclose your bank pin,0,neutral
+please dont forward this otp,0,neutral
+someone asked for my cvv is this a scam,0,neutral
+how can i reset my atm pin,0,neutral
+i forgot my online banking password,0,neutral
+my card got blocked what should i do,0,neutral
+i will verify directly with my bank,0,neutral
+bank branch closed for lunch,0,neutral
+which bank do you use,0,neutral
+kyc completed yesterday thanks,0,neutral
+your payment was received,0,neutral
+bro i paid the college fee,0,neutral
+did u get the refund,0,neutral
+where is my delivery,0,neutral
+courier arrived this morning,0,neutral
+your parcel is at reception,0,neutral
+send me your location pin,0,neutral
+share the class notes pls,0,neutral
+is the job interview tomorrow,0,neutral
+i got my salary,0,neutral
+can we talk about investment risks,0,neutral
+dont trust guaranteed returns,0,neutral
+hi sir can we meet today,0,neutral
+call me when free bro,0,neutral
+ok got it,0,neutral
+hey whats up,0,neutral
+will check later,0,neutral
+why didnt it reply,0,neutral
+my laptop is slow,0,neutral
+otp share pannadhinga,0,neutral
+unga pin yaarukum sollatheenga,0,neutral
+password anuppa vendam,0,neutral
+bank otp kekka maatanga,0,neutral
+yaar kitayum card details kudukatha,0,neutral
+en atm card enga iruku,0,neutral
+naan bank poren da,0,neutral
+kyc update panniyacha,0,neutral
+account la kaasu vandhucha,0,neutral
+fees kattiten receipt venuma,0,neutral
+parcel veetuku vandhucha,0,neutral
+delivery eppo varum,0,neutral
+job interview epdi pochu,0,neutral
+naalaiku class iruka,0,neutral
+saptiya da,0,neutral
+seri apram pesalam,0,neutral
+enna panra,0,neutral
+project run aacha,0,neutral
+konjam wait pannu bro,0,neutral
+nee eppo varuva,0,neutral
+what are u doing now,0,neutral
+im going home now,0,neutral
+cant talk right now bro,0,neutral
+changed my pin at the atm today,0,neutral
+is your card working now,0,neutral
+bank la mobile number maathiten,0,neutral
+unga kyc status check pannitingala,0,neutral

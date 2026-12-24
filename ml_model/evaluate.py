@@ -38,7 +38,6 @@ from sklearn.metrics import (
     roc_auc_score,
     roc_curve,
 )
-from sklearn.model_selection import train_test_split
 
 from data.sample_dataset import build_dataset
 from models.scam_detector import ScamDetector
@@ -100,24 +99,14 @@ def main():
     else:
         df = build_dataset()
 
-    texts     = df["text"].tolist()
-    labels    = df["label"].tolist()
-    sentiments = df.get("sentiment_label", pd.Series(["neutral"] * len(df))).tolist()
-
-    X_train, X_test, y_train, y_test, _, sent_test = train_test_split(
-        texts, labels, sentiments, test_size=0.25, stratify=labels, random_state=42
-    )
-
-    # Load or train detector
-    model_path = os.path.join(os.path.dirname(__file__), "models", "scam_detector.joblib")
-    if os.path.exists(model_path):
-        print("[Evaluate] Loading saved model …")
-        detector = ScamDetector.load(model_path)
-    else:
-        print("[Evaluate] No saved model found. Training from scratch …")
-        detector = ScamDetector()
-        detector.fit(X_train, y_train)
-        detector.save(model_path)
+    from ml_model.validation import splits
+    from ml_model.chat_text import normalize
+    df = df.dropna(subset=["text","label"]).drop_duplicates(["text","label"]).sort_values("text")
+    train, test = next(splits(df.text.tolist(), df.label.tolist(), 4, normalizer=normalize))
+    detector = ScamDetector().fit(df.text.iloc[train].tolist(), df.label.iloc[train].tolist())
+    X_test = df.text.iloc[test].tolist()
+    y_test = df.label.iloc[test].tolist()
+    sent_test = df.get("sentiment_label", pd.Series(["neutral"] * len(df))).iloc[test].tolist()
 
     # Build test features & get probabilities
     X_feat   = detector._build_features(X_test, fit=False)
@@ -168,7 +157,8 @@ def main():
         importances = rf_est.feature_importances_
         feat_names  = (
             detector.tfidf.get_feature_names_out().tolist()
-            + FeatureExtractor.FEATURE_NAMES
+            + detector.chars.get_feature_names_out().tolist()
+            + FeatureExtractor.FEATURE_NAMES + ["credential_request"]
         )
         top_n  = 20
         top_idx = np.argsort(importances)[-top_n:][::-1]

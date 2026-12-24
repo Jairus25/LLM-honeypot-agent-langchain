@@ -13,9 +13,9 @@ def canonical(text):
     return ' '.join(re.sub(r'\d+|[\W_]+', ' ', text).split()) or '<empty>'
 
 
-def splits(texts, labels, folds):
+def splits(texts, labels, folds, *, normalizer=None):
     # Connected components keep transitive template matches together.
-    keys = [canonical(x) for x in texts]
+    keys = [canonical(normalizer(x) if normalizer else x) for x in texts]
     chars = CountVectorizer(analyzer='char_wb', ngram_range=(3,4), binary=True)
     x = chars.fit_transform(keys)
     edges = cosine_similarity(x, dense_output=False)

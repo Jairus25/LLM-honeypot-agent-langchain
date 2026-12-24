@@ -459,6 +459,8 @@ export default function ConsumerDashboard() {
                           <span className="text-ink">{t.original_text || t.message}</span>
                           {t.original_text && t.original_text !== t.message &&
                             <p className="mt-1 text-xs text-ink-dim">Translation · {t.message}</p>}
+                          {t.scam_probability != null && t.detected_language?.includes('translation failed') &&
+                            <p className="mt-1 text-xs text-warning">Original scored · Translation failed · No reply</p>}
                           <time className="mt-1 block text-xs text-ink-dim" dateTime={t.timestamp}>
                             {t.timestamp && new Date(/[Z+]|-\d\d:\d\d$/.test(t.timestamp) ? t.timestamp : t.timestamp+"Z").toLocaleString()}
                           </time>

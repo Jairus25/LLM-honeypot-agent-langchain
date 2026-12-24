@@ -1,6 +1,6 @@
 """Layer 3 routing policy. A routing score is separate from the stored model score."""
 import re
-import unicodedata
+from ml_model.chat_text import normalize
 
 _REQUEST = re.compile(
     r"\b(?:give|gimme|share|send|tell|provide|forward|disclose|confirm|need|require)"
@@ -8,21 +8,29 @@ _REQUEST = re.compile(
     r"(?:(?:bank|atm|debit|credit|card|upi|transaction|security) ){0,3}"
     r"(?:pin|otp|cvv|password|one time password)\b"
 )
+_TAMIL_REQUEST = re.compile(
+    r"\b(?:otp|cvv|password|(?:atm|bank|upi|card) pin)"
+    r"(?: (?:ah|a|enaku|enakku|inga|please|ipove|now)){0,3} "
+    r"(?:tell|sollu|sollunga|kodunga|send|anuppu|share pannunga)\b"
+)
 _CAUTION = re.compile(
     r"\b(?:never|not|dont|don t|shouldn t|mustn t|wouldn t|avoid|beware|"
     r"warning|scammers?|fraudsters?|asked|example|reported|refuse|won t|"
+    r"vendam|venam|koodathu|koodadhu|pannatheenga|pannathinga|sollatheenga|kudukkatha|"
     r"anyone|anybody|nobody|no one|should i|can i|if someone)\b"
 )
 _NON_SECRET = re.compile(r"^(?: reset| change| reminder| help| status| recovery| policy| instructions)\b")
 
 
 def direct_secret_request(text: str) -> bool:
-    """Narrow English rule for requests to disclose a financial or login secret."""
-    normalized = unicodedata.normalize("NFKC", text).casefold()
+    """Narrow English and Tanglish rule for requests to disclose a financial or login secret."""
+    normalized = normalize(text)
     for sentence in re.split(r"[.!?;\n]+", normalized):
         words = re.sub(r"[^a-z0-9]+", " ", sentence).strip()
         if _CAUTION.search(words):
             continue
+        if _TAMIL_REQUEST.search(words):
+            return True
         for match in _REQUEST.finditer(words):
             if _NON_SECRET.match(words[match.end():]):
                 continue

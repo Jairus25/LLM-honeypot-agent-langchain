@@ -21,7 +21,7 @@ export default function MessageReview({turn}) {
   return <details className="mt-2 text-xs text-ink-dim">
     <summary className="cursor-pointer text-neon-bright">Review for learning {status && "· "+status}</summary>
     {turn.original_text && <p className="my-2 [overflow-wrap:anywhere]">Original · {turn.original_text} · Detected {turn.detected_language}</p>}
-    <p className="my-2">Saved labels influence similar messages on your account. Leave uncertain fields blank.</p>
+    <p className="my-2">Reviews teach your account from the next message. After 3 distinct examples of each verdict, a local classifier also learns broader patterns. Leave uncertain fields blank.</p>
     <fieldset className="flex flex-wrap gap-2" disabled={busy}>
       {turn.original_text && <select className={style} aria-label="Original language" value={language} onChange={e=>{setLanguage(e.target.value);setStatus("Unsaved");}}>
         <option value="">Language</option>
