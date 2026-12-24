@@ -37,7 +37,7 @@ with layer4_app_namespace():
 from layer5_intelligence.extractor import run_extraction
 from report_archive import analyze, initialize_archive
 from layer4_agent.short_reply import compact_reply
-from decision_gate.scoring import compute_force_graph_score
+from decision_gate.scoring import compute_force_graph_score, direct_secret_request
 
 if _original_app_module is not None:
     sys.modules['app'] = _original_app_module
@@ -116,6 +116,13 @@ def _process_turn(raw_packet):
     }
 
     print(f"🔄 [LAYER 3] Dynamic persona set to: '{selected_persona}'. Handing payload to Layer 4 machine...")
+    direct = incoming_id is not None and direct_secret_request(text_content)
+    if direct:
+        # Persist the specific trigger even on the first turn or if delivery fails.
+        try:
+            _report(user_id, p_scam_computed, credential_turn=incoming_id, persona=selected_persona)
+        except Exception as exc:
+            print(f"[Layer 5] Turn {incoming_id} report failed ({type(exc).__name__})")
     final_persona_reply = execute_layer4_cascade(HONEYPOT_STATE_MACHINE, layer4_input_context)
 
     if stop and stop.is_set():
@@ -128,7 +135,7 @@ def _process_turn(raw_packet):
 
     def save_reply(sent_text):
         memory_manager.add_turn(sender=selected_persona, message=sent_text, p_scam=force_graph_score)
-        if force_graph_score >= 0.70 and turns >= 3:
+        if not direct and force_graph_score >= 0.70 and turns >= 3:
             _report(user_id, p_scam_computed)
 
     if incoming_id is not None:
@@ -137,9 +144,9 @@ def _process_turn(raw_packet):
     return final_persona_reply
 
 
-def _report(user_id, p_scam_computed):
+def _report(user_id, p_scam_computed, **options):
     print(f"\n🕵️‍♂️ [LAYER 5] Extracting Cybersecurity Intelligence Profile...")
-    report = run_extraction(session_id=user_id, final_p_scam=p_scam_computed)
+    report = run_extraction(session_id=user_id, final_p_scam=p_scam_computed, **options)
     if not report:
         return
     print(f"🛡️ [LAYER 6] Correlating Threat Campaign Profiles...")

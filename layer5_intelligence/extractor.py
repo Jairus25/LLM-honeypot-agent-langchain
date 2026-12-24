@@ -185,10 +185,12 @@ Return ONLY valid JSON. No explanation, no markdown.
 
 # ─── Main Extraction Function ─────────────────────────────────────────────────
 
-def run_extraction(session_id: str, final_p_scam: float) -> dict:
+def run_extraction(session_id: str, final_p_scam: float, *, credential_turn=None, persona=None) -> dict:
     print(f"\n[Layer 5]: Starting intelligence extraction for session -> {session_id}")
 
     conversation = get_conversation(session_id)
+    if credential_turn is not None:
+        conversation = [t for t in conversation if t["id"] == credential_turn and t["sender"] == "scammer"]
 
     if not conversation:
         print(f"[Layer 5]: No conversation found for session {session_id}")
@@ -197,7 +199,12 @@ def run_extraction(session_id: str, final_p_scam: float) -> dict:
     entities  = extract_entities(conversation)
     tactics   = extract_tactics(conversation)
     timeline  = reconstruct_timeline(conversation)
-    llm_data  = enrich_with_ollama(conversation, entities, tactics)
+    if credential_turn is not None:
+        llm_data = dict(scam_type="Credential request", fallback=True,
+                        confidence_note="Direct request for private credentials detected by a rule.",
+                        additional_tactics=["credential_request"])
+    else:
+        llm_data = enrich_with_ollama(conversation, entities, tactics)
 
     # Merge any additional tactics from LLM
     all_tactics = list(set(tactics + llm_data.get("additional_tactics", [])))
@@ -208,13 +215,13 @@ def run_extraction(session_id: str, final_p_scam: float) -> dict:
     report = IntelligenceReport(
         session_id=session_id,
         timestamp=datetime.now().isoformat(),
-        scam_confirmed=final_p_scam >= 0.70,
+        scam_confirmed=credential_turn is not None or final_p_scam >= 0.70,
         final_p_scam=final_p_scam,
         entities=entities,
         tactics=all_tactics,
         timeline=timeline,
         conversation_turns=len(conversation),
-        agent_persona_used=used_persona,
+        agent_persona_used=persona or used_persona,
         raw_conversation=[
             {"sender": t["sender"], "message": t["message"], "timestamp": t["timestamp"]}
             for t in conversation
@@ -226,6 +233,8 @@ def run_extraction(session_id: str, final_p_scam: float) -> dict:
     report_dict["confidence_note"] = llm_data.get("confidence_note", "")
 
     report_dict["analysis_mode"] = "rules" if llm_data.get("fallback") else "ai"
+    if credential_turn is not None:
+        report_dict["credential_turn"] = credential_turn
     report_dict["_version"] = save_report(session_id, report_dict)
     print(f"[Layer 5]: Extraction complete. Report saved for session {session_id}")
 

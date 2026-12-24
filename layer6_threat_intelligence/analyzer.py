@@ -251,9 +251,12 @@ def run_layer6(session_id, report=None):
         conversation
     )
 
-    llm = llm_analysis(
-        report
-    )
+    credential = report.get("credential_turn") is not None
+    if credential and report.get("analysis_mode") == "rules":
+        llm = dict(fallback=True, summary="The sender requested a private credential.",
+                   recommendation="Do not disclose credentials. Verify through the official provider.")
+    else:
+        llm = llm_analysis(report)
 
     threat_score = calculate_threat_score(
 
@@ -265,6 +268,9 @@ def run_layer6(session_id, report=None):
 
     )
 
+    if credential:
+        # Policy floor for direct disclosure requests. Keep the original ML score.
+        threat_score = max(60, threat_score)
     if threat_score >= 80:
         severity = "CRITICAL"
 

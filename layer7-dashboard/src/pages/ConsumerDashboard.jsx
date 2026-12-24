@@ -464,7 +464,11 @@ export default function ConsumerDashboard() {
                           </time>
                           {t.id && t.sender==="scammer" && <MessageReview turn={t}/>}
                         </div>
-                        {t.scam_probability == null ? <span className="text-xs text-warning">Unscored</span> : <ScamMeter value={t.scam_probability} />}
+                        {t.scam_probability == null ? <span className="text-xs text-warning">
+                          {t.detected_language === 'pending' ? 'Pending' :
+                            t.detected_language?.includes('translation failed') ? 'Translation failed' :
+                            t.detected_language?.includes('scoring failed') ? 'Scoring failed' : 'Unscored'}
+                        </span> : <ScamMeter value={t.scam_probability} />}
                       </div>
                     ))}
                   </div>

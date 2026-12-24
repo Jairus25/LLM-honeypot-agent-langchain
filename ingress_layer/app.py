@@ -19,6 +19,7 @@ from ml_model.pipeline import run_layer2_engine
 from ingress_layer.utils.translator import translate_to_english, local_english_to_indic
 from ingress_layer.utils.language_detector import detect_language, LANGUAGE_MAP
 from layer4_agent.app.memory.sqlite_store import record_incoming, update_incoming
+from decision_gate.scoring import direct_secret_request
 from learning import examples, nearest, adapt
 
 
@@ -39,7 +40,12 @@ def start_telegram_ingress_node(api_id: int, api_hash: str, layer3_router_func, 
     SESSION_TELEMETRY = {}
 
     session_path = resolve_telethon_session_path(session_name)
-    client = TelegramClient(session_path, api_id, api_hash, sequential_updates=True)
+    client = TelegramClient(session_path, api_id, api_hash, sequential_updates=False)
+    # Telethon dispatches each event immediately. Serialize model work separately
+    # from short rule-only refusals so a slow translation cannot block intake.
+    model_lock = asyncio.Lock()
+    refusal_lock = asyncio.Lock()
+    scoring_lock = asyncio.Lock()
 
     def active():
         return control is None or (control.ready.is_set() and not control.stop.is_set())
@@ -66,7 +72,16 @@ def start_telegram_ingress_node(api_id: int, api_hash: str, layer3_router_func, 
         turn_id = record_incoming(session_id, raw_text, scammer_phone)
         provided_time = time.time()
 
-        # Track multi-turn metadata metrics seamlessly
+        print(f"[AUTOMATED INTERCEPT] Incoming turn {turn_id} saved")
+        direct = direct_secret_request(raw_text)
+        async with refusal_lock if direct else model_lock:
+            if active():
+                await process(event, choice, scammer_id, session_id, turn_id,
+                              scammer_phone, raw_text, provided_time, direct)
+
+    async def process(event, choice, scammer_id, session_id, turn_id,
+                      scammer_phone, raw_text, provided_time, direct):
+        # Count only successfully scored turns, in processing order.
         if scammer_id not in SESSION_TELEMETRY:
             SESSION_TELEMETRY[scammer_id] = {
                 "turns": 0,
@@ -74,11 +89,6 @@ def start_telegram_ingress_node(api_id: int, api_hash: str, layer3_router_func, 
             }
 
         session = SESSION_TELEMETRY[scammer_id]
-        session["turns"] += 1
-        time_gap = provided_time - session["last_message_time"]
-        session["last_message_time"] = provided_time
-
-        print(f"[AUTOMATED INTERCEPT] Incoming turn {turn_id} saved")
 
         prediction = "unknown"
         # 1. PERIMETER TRANSLATION: Detect and Normalize text to English
@@ -89,26 +99,33 @@ def start_telegram_ingress_node(api_id: int, api_hash: str, layer3_router_func, 
             if prediction in LANGUAGE_MAP:
                 prediction = nearest(rows,raw_text,"reviewed_language") or prediction
             script = LANGUAGE_MAP.get(prediction,language_info["script_tag"])
-            normalized_english_text = await asyncio.to_thread(translate_to_english,raw_text,script)
+            normalized_english_text = (raw_text if direct else
+                                       await asyncio.to_thread(translate_to_english,raw_text,script))
         except Exception as e:
             print(f"[Layer 1] Normalization failed. Reply withheld. {e}")
             update_incoming(session_id, turn_id, raw_text, f"{prediction} (translation failed, no reply)")
-            session["turns"] -= 1
             return
 
         if not active():
             return
         try:
-            ml_signals = adapt(run_layer2_engine(normalized_english_text), rows, normalized_english_text)
+            async with scoring_lock:
+                signals = await asyncio.to_thread(run_layer2_engine, normalized_english_text)
+            ml_signals = adapt(signals, rows, normalized_english_text)
+            if not active():
+                return
         except Exception as exc:
             update_incoming(session_id, turn_id, normalized_english_text, f"{prediction} (scoring failed, no reply)")
             print(f"[Layer 2] Scoring failed ({type(exc).__name__}), incoming message retained.")
-            session["turns"] -= 1
             return
         if not update_incoming(session_id, turn_id, normalized_english_text, prediction,
                                ml_signals["scam_probability"]):
             return  # History was cleared while this message was being processed.
 
+        session["turns"] += 1
+        time_gap = max(0, provided_time - session["last_message_time"])
+        session["last_message_time"] = max(provided_time, session["last_message_time"])
+        print(f"[Layer 2] Turn {turn_id} scored after {time.time()-provided_time:.1f}s")
         # 3. PIPELINE TELEMETRY ASSEMBLY
         raw_telemetry_packet = {
             "user_id": scammer_id,
@@ -126,9 +143,12 @@ def start_telegram_ingress_node(api_id: int, api_hash: str, layer3_router_func, 
         # 4. DECISION GATE ROUTING (Layer 3 & 4 Graph)
         if layer3_router_func:
             # Send continuous "typing..." action state down the socket while LLM processes
-            async with client.action(event.chat_id, 'typing'):
+            if direct:
                 draft = await layer3_router_func(raw_telemetry_packet)
-                english_reply = draft.text if draft else ""
+            else:
+                async with client.action(event.chat_id, 'typing'):
+                    draft = await layer3_router_func(raw_telemetry_packet)
+            english_reply = draft.text if draft else ""
 
             if not active():
                 return
@@ -139,7 +159,11 @@ def start_telegram_ingress_node(api_id: int, api_hash: str, layer3_router_func, 
             # Keep the original writing style even when normalization used a native script tag.
             try:
                 style = "tanglish" if prediction == "tanglish" else script
-                final_reply = await asyncio.to_thread(local_english_to_indic, str(english_reply), style)
+                if direct:
+                    final_reply = ("Naan private details share panna maaten."
+                                   if style == "tanglish" else english_reply)
+                else:
+                    final_reply = await asyncio.to_thread(local_english_to_indic, str(english_reply), style)
             except Exception as e:
                 print(f"[Layer 1] Reply translation failed. Reply withheld. {e}")
                 return
@@ -147,7 +171,7 @@ def start_telegram_ingress_node(api_id: int, api_hash: str, layer3_router_func, 
             if not active():
                 return
             # 5. MITIGATION ENFORCEMENT
-            print(f"📡 [COUNTER-ATTACK VECTOR] Deploying honeypot reply: '{final_reply}'")
+            print(f"[Telegram] Preparing reply for turn {turn_id}")
 
             # 🟢 FIXED: Correctly serialize the InputFolderPeer payload for Telethon's layout schema
             try:
@@ -169,7 +193,7 @@ def start_telegram_ingress_node(api_id: int, api_hash: str, layer3_router_func, 
             except Exception as exc:
                 print(f"[Telegram] Send failed ({type(exc).__name__})")
                 raise
-            print(f"[Telegram] Send accepted, style={style}, words={len(final_reply.split())}")
+            print(f"[Telegram] Send accepted, turn={turn_id}, style={style}, words={len(final_reply.split())}")
             await asyncio.to_thread(draft.on_sent, final_reply)
 
     if control is None:

@@ -3,7 +3,7 @@ import re
 import unicodedata
 
 _REQUEST = re.compile(
-    r"\b(?:give|share|send|tell|provide|forward|disclose|confirm|need|require)"
+    r"\b(?:give|gimme|share|send|tell|provide|forward|disclose|confirm|need|require)"
     r"(?: (?:me|us))? (?:your|ur) "
     r"(?:(?:bank|atm|debit|credit|card|upi|transaction|security) ){0,3}"
     r"(?:pin|otp|cvv|password|one time password)\b"

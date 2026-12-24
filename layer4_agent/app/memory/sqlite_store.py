@@ -96,26 +96,15 @@ def initialize_db():
 
 
 def upsert_conversation(session_id: str, phone_number: str = None, channel: str = "telegram"):
-    conn = get_connection()
-    cursor = conn.cursor()
     now = datetime.now().isoformat()
-    cursor.execute("SELECT phone_number FROM conversation WHERE session_id = ?", (session_id,))
-    row = cursor.fetchone()
-
-    if row is None:
-        cursor.execute("""
+    with closing(get_connection()) as db, db:
+        db.execute("""
             INSERT INTO conversation (session_id, phone_number, channel, created_at, updated_at)
             VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(session_id) DO UPDATE SET
+                phone_number=COALESCE(NULLIF(excluded.phone_number, ''), conversation.phone_number),
+                updated_at=excluded.updated_at
         """, (session_id, phone_number, channel, now, now))
-    else:
-        new_phone = phone_number if phone_number else row["phone_number"]
-        cursor.execute("""
-            UPDATE conversation SET phone_number = ?, updated_at = ?
-            WHERE session_id = ?
-        """, (new_phone, now, session_id))
-
-    conn.commit()
-    conn.close()
 
 
 def record_incoming(session_id, text, phone):
@@ -123,8 +112,8 @@ def record_incoming(session_id, text, phone):
     with closing(get_connection()) as db, db:
         return db.execute("""
             INSERT INTO conversation_turns
-            (session_id, turn_number, sender, message, timestamp, p_scam, channel, phone_number, original_text)
-            SELECT ?, COALESCE(MAX(turn_number),0)+1, 'scammer', ?, ?, NULL, 'telegram', ?, ?
+            (session_id, turn_number, sender, message, timestamp, p_scam, channel, phone_number, original_text, detected_language)
+            SELECT ?, COALESCE(MAX(turn_number),0)+1, 'scammer', ?, ?, NULL, 'telegram', ?, ?, 'pending'
             FROM conversation_turns WHERE session_id=?
         """, (session_id, text, datetime.now().isoformat(), phone, text, session_id)).lastrowid
 
@@ -157,6 +146,7 @@ def get_conversation(session_id: str) -> list:
     cursor.execute("""
         SELECT * FROM conversation_turns 
         WHERE session_id = ?
+          AND detected_language IS NOT 'pending'
           AND (sender = 'scammer' OR message NOT LIKE '[Ingress Log]:%')
         ORDER BY turn_number ASC, id ASC
     """, (session_id,))
