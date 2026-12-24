@@ -61,26 +61,32 @@ export default function ConsumerDashboard() {
       });
   }, []);
 
-  const loadLogs = useCallback(async () => {
-    setLogsLoading(true);
-    setLogsError(null);
-    try {
-      const { data } = await historyApi.list(user.username);
-      setLogs(Array.isArray(data) ? data : data?.conversations || []);
-    } catch (err) {
-      setLogsError(
-        err?.response?.status === 404
-          ? "No history endpoint configured yet on the backend — nothing to show."
-          : "Could not load chat logs from Layer 4/5 store."
-      );
-    } finally {
-      setLogsLoading(false);
-    }
-  }, [user.username]);
+  const [query, setQuery] = useState("");
+  const [refreshId, refresh] = useState(0);
 
   useEffect(() => {
-    loadLogs();
-  }, [loadLogs]);
+    if (reports || wipeBusy) return;
+    let cancelled = false;
+    let timer;
+    async function poll() {
+      try {
+        const {data} = await historyApi.list(user.username);
+        if (cancelled) return;
+        const turns = Array.isArray(data) ? data : data.conversations;
+        setLogs([...turns].reverse());
+        setLogsError(null);
+      } catch {
+        if (!cancelled) setLogsError("Could not refresh chats. Retrying…");
+      } finally {
+        if (!cancelled) {
+          setLogsLoading(false);
+          timer = setTimeout(poll, 5000);
+        }
+      }
+    }
+    poll();
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [reports, user.username, wipeBusy, refreshId]);
 
   const applyStatus = useCallback((data) => {
     setPhase(data.status || (data.running ? "running" : "idle"));
@@ -174,6 +180,7 @@ export default function ConsumerDashboard() {
       await historyApi.clear(user.username);
       setWipeStatus({ tone: "ok", message: "Historical data wiped." });
       setLogs([]);
+      setQuery("");
       reset(n => n + 1);
     } catch (err) {
       setWipeStatus({
@@ -205,7 +212,10 @@ export default function ConsumerDashboard() {
     else setSelectedPersona(id);
   }
 
+  const search = query.toLowerCase().trim();
   const grouped = logs.reduce((acc, turn) => {
+    if (search && ![turn.message, turn.original_text, turn.phone_number, turn.session_id?.slice(-4)]
+      .some(value => value?.toLowerCase().includes(search))) return acc;
     const key = turn.session_id || "unassigned";
     (acc[key] ||= []).push(turn);
     return acc;
@@ -399,26 +409,30 @@ export default function ConsumerDashboard() {
       <div className="report-column min-w-0 space-y-4 max-lg:row-start-1">
         <div className="flex gap-2 text-xs">
           <button aria-pressed={reports} className={`${reports ? "btn-primary" : "btn-ghost"} flex-1 rounded-md py-3`} onClick={() => showReports(true)}>Intelligence Reports</button>
-          <button aria-pressed={!reports} className={`${reports ? "btn-ghost" : "btn-primary"} flex-1 rounded-md py-3`} onClick={() => { showReports(false); loadLogs(); }}>Chat Logs</button>
+          <button aria-pressed={!reports} className={`${reports ? "btn-ghost" : "btn-primary"} flex-1 rounded-md py-3`} onClick={() => showReports(false)}>Chat Logs</button>
         </div>
         {reports ? <IntelligenceReports key={epoch} /> :
       <GlassCard
         eyebrow="Layer 4/5 :: Store"
         title="Intercepted Chat Logs"
-        actions={<StatusPill tone="idle">{logs.length} turns</StatusPill>}
+        actions={<button className="btn-ghost rounded px-3 py-2 text-xs" onClick={() => refresh(n => n + 1)}>Refresh</button>}
       >
+        <input type="search" aria-label="Search chats" className="mb-2 w-full rounded border border-neon-dim/30 bg-black/40 px-3 py-2 text-sm text-ink"
+          placeholder="Search messages or last 4 digits of chat ID" value={query} onChange={e => setQuery(e.target.value)} />
+        <p className="mb-3 text-xs text-ink-dim">Newest first · Refreshes every 5 seconds · {logs.length} turns</p>
+        {logsError && <p role="alert" className="text-xs text-warning">{logsError}</p>}
         {logsLoading ? (
           <p className="text-sm text-ink-dim">Reading conversation store…</p>
-        ) : logsError ? (
-          <p className="text-sm text-ink-dim">{logsError}</p>
+        ) : search && !Object.keys(grouped).length ? (
+          <p className="text-sm text-ink-dim">No matching messages.</p>
         ) : Object.keys(grouped).length === 0 ? (
           <div className="flex flex-col items-center gap-2 py-10 text-center text-ink-dim">
             <PhoneCall size={22} />
             <p className="text-sm">No sessions intercepted yet.</p>
-            <p className="text-xs">Link your Telegram account to start collecting evidence.</p>
+            <p className="text-xs">New private messages appear here while your engine is live.</p>
           </div>
         ) : (
-          <div className="max-h-[70vh] space-y-5 overflow-y-auto pr-1">
+          <div className="space-y-5">
             {Object.entries(grouped).map(([sessionId, turns]) => {
               const phoneNumber = turns[0]?.phone_number;
               return (
@@ -442,7 +456,12 @@ export default function ConsumerDashboard() {
                           >
                             {t.sender==="scammer" ? "Incoming" : t.sender}
                           </span>
-                          <span className="text-ink">{t.message}</span>
+                          <span className="text-ink">{t.original_text || t.message}</span>
+                          {t.original_text && t.original_text !== t.message &&
+                            <p className="mt-1 text-xs text-ink-dim">Translation · {t.message}</p>}
+                          <time className="mt-1 block text-xs text-ink-dim" dateTime={t.timestamp}>
+                            {t.timestamp && new Date(/[Z+]|-\d\d:\d\d$/.test(t.timestamp) ? t.timestamp : t.timestamp+"Z").toLocaleString()}
+                          </time>
                           {t.id && t.sender==="scammer" && <MessageReview turn={t}/>}
                         </div>
                         {t.scam_probability == null ? <span className="text-xs text-warning">Unscored</span> : <ScamMeter value={t.scam_probability} />}

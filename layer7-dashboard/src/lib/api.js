@@ -116,7 +116,7 @@ export const developerApi = {
 };
 
 export const historyApi = {
-  list: (username) => api.get(`/history/${username}`),
+  list: (username) => api.get(`/history/${encodeURIComponent(username)}`),
   clear: (username) => api.delete(`/history/clear/${username}`),
 };
 

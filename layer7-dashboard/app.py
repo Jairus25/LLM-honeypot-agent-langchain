@@ -9,7 +9,7 @@ import base64
 import json
 import jwt
 
-from fastapi import FastAPI, HTTPException, Depends, status, Form
+from fastapi import FastAPI, HTTPException, Depends, status, Form, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import OAuth2PasswordBearer
 from pydantic import BaseModel
@@ -402,7 +402,7 @@ def execute_sandbox_simulation_turn(payload: SandboxTurnPayload):
     ml_signals = run_layer2_engine(payload.message)
     p_scam_computed = ml_signals["scam_probability"]
 
-    force_graph_score = compute_force_graph_score(turns, p_scam_computed)
+    force_graph_score = compute_force_graph_score(turns, p_scam_computed, payload.message)
 
     # Turn for scammer input
     save_turn(
@@ -458,39 +458,22 @@ def execute_sandbox_simulation_turn(payload: SandboxTurnPayload):
     }
 
 @app.get("/api/v1/history/{username}", tags=["Auditing Locker"])
-def list_captured_transcripts(username: str, current_user: dict = Depends(get_current_user_context)):
-    if current_user["role"] != "developer" and current_user["username"] != username:
-        raise HTTPException(status_code=403, detail="Privilege violation. Access block engaged.")
+def list_captured_transcripts(username: str, response: Response, current_user: dict = Depends(get_current_user_context)):
+    if current_user["username"] != username:
+        raise HTTPException(403, "Account mismatch")
+    response.headers["Cache-Control"] = "no-store"
+    with closing(get_db()) as conn:
+        rows = conn.execute("""
+            SELECT id, session_id, timestamp, sender, message, p_scam AS scam_probability, phone_number,
+                   original_text, reviewed_language, verdict, detected_language
+            FROM conversation_turns
+            WHERE channel='telegram' AND session_id LIKE
+              ('tg:' || (SELECT id FROM web_users WHERE username=?) || ':%')
+              AND (sender='scammer' OR message NOT LIKE '[Ingress Log]:%')
+            ORDER BY id ASC
+        """, (username,)).fetchall()
+    return [dict(row) for row in rows]
 
-    conn = get_db()
-    cursor = conn.cursor()
-    
-    # Reads from conversation_turns directly
-    cursor.execute("""
-        SELECT id, session_id, timestamp, sender, message, p_scam AS scam_probability, phone_number,
-               original_text, reviewed_language, verdict, detected_language
-        FROM conversation_turns
-        WHERE channel='telegram' AND session_id LIKE
-          ('tg:' || (SELECT id FROM web_users WHERE username=?) || ':%')
-        ORDER BY id ASC
-    """, (current_user["username"],))    
-        
-    rows = cursor.fetchall()
-    conn.close()
-    
-    return [
-        {
-            "id": r["id"], "original_text": r["original_text"], "reviewed_language": r["reviewed_language"],
-            "verdict": r["verdict"], "detected_language": r["detected_language"],
-            "session_id": r["session_id"], 
-            "timestamp": r["timestamp"], 
-            "sender": r["sender"], 
-            "message": r["message"], 
-            "scam_probability": r["scam_probability"],
-            "phone_number": r["phone_number"]
-        } 
-        for r in rows
-    ]
 
 @app.delete("/api/v1/history/clear/{username}", tags=["Auditing Locker"])
 def wipe_evidence_locker(username: str, current_user: dict = Depends(get_current_user_context)):

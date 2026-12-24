@@ -18,6 +18,7 @@ ROOT_DIR = os.path.abspath(os.path.join(CURRENT_DIR, ".."))
 from ml_model.pipeline import run_layer2_engine
 from ingress_layer.utils.translator import translate_to_english, local_english_to_indic
 from ingress_layer.utils.language_detector import detect_language, LANGUAGE_MAP
+from layer4_agent.app.memory.sqlite_store import record_incoming, update_incoming
 from learning import examples, nearest, adapt
 
 
@@ -48,11 +49,12 @@ def start_telegram_ingress_node(api_id: int, api_hash: str, layer3_router_func, 
         if not active():
             return
         choice = control.persona if control else "auto"
-        sender = await event.get_sender()
-        if not event.raw_text or not event.raw_text.strip() or not sender:
+        if not event.raw_text or not event.raw_text.strip() or event.sender_id is None:
             return
 
-        scammer_phone = getattr(sender, "phone", None)  # 🟢 NEW
+        # A hidden phone number or missing cached sender must not drop a private message.
+        sender = event.sender
+        scammer_phone = getattr(sender, "phone", None)
 
         # Skip automated interaction if the user themselves sent the message
         if event.is_reply and getattr(sender, 'is_self', False):
@@ -60,6 +62,8 @@ def start_telegram_ingress_node(api_id: int, api_hash: str, layer3_router_func, 
 
         scammer_id = str(event.sender_id)
         raw_text = event.raw_text
+        session_id = f"tg:{owner_id}:{scammer_id}" if owner_id is not None else scammer_id
+        turn_id = record_incoming(session_id, raw_text, scammer_phone)
         provided_time = time.time()
 
         # Track multi-turn metadata metrics seamlessly
@@ -74,7 +78,7 @@ def start_telegram_ingress_node(api_id: int, api_hash: str, layer3_router_func, 
         time_gap = provided_time - session["last_message_time"]
         session["last_message_time"] = provided_time
 
-        print(f"\n📥 [AUTOMATED INTERCEPT] From user {scammer_id}: '{raw_text[:50]}...'")
+        print(f"[AUTOMATED INTERCEPT] Incoming turn {turn_id} saved")
 
         prediction = "unknown"
         # 1. PERIMETER TRANSLATION: Detect and Normalize text to English
@@ -88,23 +92,27 @@ def start_telegram_ingress_node(api_id: int, api_hash: str, layer3_router_func, 
             normalized_english_text = await asyncio.to_thread(translate_to_english,raw_text,script)
         except Exception as e:
             print(f"[Layer 1] Normalization failed. Reply withheld. {e}")
-            if owner_id is not None:
-                from layer4_agent.app.memory.short_term import ShortTermMemory
-                history = ShortTermMemory(session_id=f"tg:{owner_id}:{scammer_id}", channel="telegram")
-                history.add_turn(sender="scammer",message=raw_text,original_text=raw_text,
-                                 detected_language=f"{prediction} (translation failed, no reply)",
-                                 p_scam=None)
+            update_incoming(session_id, turn_id, raw_text, f"{prediction} (translation failed, no reply)")
             session["turns"] -= 1
             return
 
         if not active():
             return
-        # 2. SIGNAL ANALYSIS (Layer 2)
-        ml_signals = adapt(run_layer2_engine(normalized_english_text), rows, normalized_english_text)
+        try:
+            ml_signals = adapt(run_layer2_engine(normalized_english_text), rows, normalized_english_text)
+        except Exception as exc:
+            update_incoming(session_id, turn_id, normalized_english_text, f"{prediction} (scoring failed, no reply)")
+            print(f"[Layer 2] Scoring failed ({type(exc).__name__}), incoming message retained.")
+            session["turns"] -= 1
+            return
+        if not update_incoming(session_id, turn_id, normalized_english_text, prediction,
+                               ml_signals["scam_probability"]):
+            return  # History was cleared while this message was being processed.
 
         # 3. PIPELINE TELEMETRY ASSEMBLY
         raw_telemetry_packet = {
             "user_id": scammer_id,
+            "incoming_id": turn_id,
             "persona_choice": choice,
             "text": normalized_english_text,
             "original_text": raw_text,
@@ -119,7 +127,8 @@ def start_telegram_ingress_node(api_id: int, api_hash: str, layer3_router_func, 
         if layer3_router_func:
             # Send continuous "typing..." action state down the socket while LLM processes
             async with client.action(event.chat_id, 'typing'):
-                english_reply = await layer3_router_func(raw_telemetry_packet)
+                draft = await layer3_router_func(raw_telemetry_packet)
+                english_reply = draft.text if draft else ""
 
             if not active():
                 return
@@ -161,6 +170,7 @@ def start_telegram_ingress_node(api_id: int, api_hash: str, layer3_router_func, 
                 print(f"[Telegram] Send failed ({type(exc).__name__})")
                 raise
             print(f"[Telegram] Send accepted, style={style}, words={len(final_reply.split())}")
+            await asyncio.to_thread(draft.on_sent, final_reply)
 
     if control is None:
         client.start()

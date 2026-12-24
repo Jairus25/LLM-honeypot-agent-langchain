@@ -1,4 +1,5 @@
 # layer4_agent/app/orchestrator/fsm.py
+from decision_gate.scoring import direct_secret_request
 from langgraph.graph import StateGraph, START, END
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from app.orchestrator.state import HoneypotGraphState
@@ -21,6 +22,13 @@ def active_honeypot_node(state: HoneypotGraphState):
     
     last_human_message = [msg.content for msg in recent_messages if isinstance(msg, HumanMessage)][-1]
     persona_name = state.get("current_persona", "Margaret")
+    # No generated account data or persona details in replies to credential requests.
+    if direct_secret_request(last_human_message.removeprefix("SCAMMER: ")):
+        return {
+            "messages": AIMessage(content="I won’t share private details and will check directly with my bank."),
+            "current_persona": persona_name,
+        }
+
     dynamic_instruction = get_persona_summary(persona_name)
 
     print(f"🧠 [NODE DEBUG]: Injecting persona: {persona_name}. History pruned to last 4 turns.")
