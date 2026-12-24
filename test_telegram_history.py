@@ -66,6 +66,17 @@ class TelegramHistory(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.history()[0]["scam_probability"], .5464)
         self.assertEqual(self.api.get("/api/v1/history/another").status_code, 403)
 
+    async def test_first_turn_secret_request(self):
+        self.event.raw_text = "Hi sir urgently give ur bank ATM PIN, for safety purpose"
+        with patch.object(self.ingress, "run_layer2_engine", return_value={
+                "scam_probability":.4423, "manipulation_strategy":"urgent"}):
+            await self.handler(self.event)
+        self.event.reply.assert_awaited_once()
+        rows = self.history()
+        self.assertEqual(rows[0]["scam_probability"], .4423)
+        self.assertIn("check directly with my bank", rows[1]["message"])
+        self.assertEqual(self.event.reply.await_args.args[0],rows[1]["message"])
+
     async def test_failed_processing_preserves_original(self):
         with patch.object(self.ingress, "translate_to_english", side_effect=TimeoutError):
             await self.handler(self.event)

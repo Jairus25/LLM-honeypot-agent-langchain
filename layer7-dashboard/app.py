@@ -402,7 +402,7 @@ def execute_sandbox_simulation_turn(payload: SandboxTurnPayload):
     ml_signals = run_layer2_engine(payload.message)
     p_scam_computed = ml_signals["scam_probability"]
 
-    force_graph_score = compute_force_graph_score(turns, p_scam_computed)
+    force_graph_score = compute_force_graph_score(turns, p_scam_computed, payload.message)
 
     # Turn for scammer input
     save_turn(

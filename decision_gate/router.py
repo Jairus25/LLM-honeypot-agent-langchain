@@ -77,7 +77,7 @@ def _process_turn(raw_packet):
                                 original_text=raw_packet.get("original_text"),
                                 detected_language=raw_packet.get("detected_language"))
 
-    force_graph_score = compute_force_graph_score(turns, p_scam_computed) 
+    force_graph_score = compute_force_graph_score(turns, p_scam_computed, text_content)
 
     boot_persona = get_boot_selected_persona()
     tactic_lower = tactic.lower()
